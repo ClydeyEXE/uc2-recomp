@@ -152,6 +152,9 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   mark, so GPU idle time between them counts too. At scale 3 (2026-11-13) the GPU took 3.2 ms a frame in the
   corridor and 3.3-3.5 with 7 bots, nearly all of it draws; the combiner pixel shader is most of that: replaced
   by a trivial one for a test, it fell to 0.7 and 1.5 ms.
+- Each draw sets only the state that changed since the last draw (`s_st` in `src/gpu_d3d11.c`): shaders, blend,
+  depth and raster states, scissor, samplers, textures, and the draw constants. Code that sets state outside
+  `d3d11_draw_inner` must call `state_forget()`. `RECOMP_GPU_STATE_CACHE=0` sets everything every draw.
 - Pixel shaders are made per combiner setup (`psh_for` in `src/gpu_d3d11.c`): the general shader's source compiled
   with the setup's words (stage count, each stage's input/output/mapping words, the final combiner, texture modes,
   dot mapping, alpha test, cube stages) as literals, so the compiler folds the tests and keeps the combiner

@@ -2588,6 +2588,40 @@ static void unpack(uint32_t c, float o[4])
 
 static int     s_drawlog, s_skip;
 
+/* What d3d11_draw_inner last bound, so a draw that changes nothing sets nothing:
+ * with 7 bots about 225 draws a frame each set every piece of state. Every other
+ * pass that sets state itself (the depth passes, partial clears, the blit and the
+ * settings panel) calls state_forget(), and bind_targets() forgets the textures,
+ * which it unbinds. RECOMP_GPU_STATE_CACHE=0 sets everything every draw. */
+static struct {
+    int ok, srv_ok, cb_ok;
+    ID3D11ShaderResourceView *srv[8];
+    ID3D11SamplerState *samp[4];
+    ID3D11BlendState *blend;
+    float bf[4];
+    ID3D11DepthStencilState *depth;
+    UINT sref;
+    ID3D11RasterizerState *raster;
+    D3D11_RECT sc;
+    ID3D11VertexShader *vs;
+    ID3D11PixelShader *ps;
+} s_st;
+static int s_st_on = -1;
+
+static void state_forget(void)
+{
+    s_st.ok = s_st.srv_ok = 0;
+}
+
+static int state_cache_on(void)
+{
+    if (s_st_on < 0) {
+        const char *e = getenv("RECOMP_GPU_STATE_CACHE");
+        s_st_on = !(e && e[0] == '0');
+    }
+    return s_st_on;
+}
+
 static void bind_targets(Target *t, Zeta *z)
 {
     D3D11_VIEWPORT vp;
@@ -2598,6 +2632,7 @@ static void bind_targets(Target *t, Zeta *z)
         /* Nothing bound as a texture may also be a target. */
         ID3D11ShaderResourceView *none[8] = {0};
         ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 8, none);
+        s_st.srv_ok = 0;
     }
     ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &t->rtv, z ? z->dsv : NULL);
     vp.TopLeftX = 0; vp.TopLeftY = 0;
@@ -2676,6 +2711,7 @@ static void zeta_pass_constants(float sx, float sy)
 
 static void zeta_pass_state(uint32_t w, uint32_t h, int depth)
 {
+    state_forget();
     Nv2aRenderState cr;
     D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
     D3D11_RECT sc = {0, 0, (LONG)w, (LONG)h};
@@ -2910,7 +2946,13 @@ static void d3d11_draw_inner(const Nv2aSurface *s, const Nv2aBatch *b)
             samps[st] = s_nsamplers ? s_samplers[0].s : NULL;
     }
     bind_targets(t, z);                 /* again, if zeta_encode drew */
-    ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 8, views);
+    if (!state_cache_on())
+        state_forget();
+    if (!s_st.srv_ok || memcmp(s_st.srv, views, sizeof s_st.srv)) {
+        ID3D11DeviceContext_PSSetShaderResources(s_ctx, 0, 8, views);
+        memcpy(s_st.srv, views, sizeof s_st.srv);
+        s_st.srv_ok = 1;
+    }
     {
         /* The first sampler may not exist yet, when no stage has been used. */
         static const Nv2aTexture dummy = {0};
@@ -2919,7 +2961,10 @@ static void d3d11_draw_inner(const Nv2aSurface *s, const Nv2aBatch *b)
             if (!samps[st])
                 samps[st] = fallback;
     }
-    ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 4, samps);
+    if (!s_st.ok || memcmp(s_st.samp, samps, sizeof s_st.samp)) {
+        ID3D11DeviceContext_PSSetSamplers(s_ctx, 0, 4, samps);
+        memcpy(s_st.samp, samps, sizeof s_st.samp);
+    }
 
     /* Constants. */
     c.rt[0] = (float)t->w;
@@ -2951,9 +2996,17 @@ static void d3d11_draw_inner(const Nv2aSurface *s, const Nv2aBatch *b)
     c.flags[1] = sh->stage_valid[0] != 0;
     c.flags[2] = sh->dot_rgb_mapping;
     c.flags[3] = sh->other_stage_input;
-    ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
-    memcpy(m.pData, &c, sizeof c);
-    ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_cb, 0);
+    {
+        /* Only this writes s_cb, which stays bound to b0. */
+        static DrawConstants last;
+        if (!s_st.cb_ok || !state_cache_on() || memcmp(&last, &c, sizeof c)) {
+            ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
+            memcpy(m.pData, &c, sizeof c);
+            ID3D11DeviceContext_Unmap(s_ctx, (ID3D11Resource *)s_cb, 0);
+            last = c;
+            s_st.cb_ok = 1;
+        }
+    }
 
     /* Fixed-function state. */
     {
@@ -2963,27 +3016,60 @@ static void d3d11_draw_inner(const Nv2aSurface *s, const Nv2aBatch *b)
         if (r->blend_src == 0x8003 || r->blend_src == 0x8004
             || r->blend_dst == 0x8003 || r->blend_dst == 0x8004)
             bf[0] = bf[1] = bf[2] = bf[3];
-        ID3D11DeviceContext_OMSetBlendState(s_ctx, blend_for(r), bf, 0xFFFFFFFFu);
+        {
+            ID3D11BlendState *bs = blend_for(r);
+            if (!s_st.ok || bs != s_st.blend || memcmp(bf, s_st.bf, sizeof bf)) {
+                ID3D11DeviceContext_OMSetBlendState(s_ctx, bs, bf, 0xFFFFFFFFu);
+                s_st.blend = bs;
+                memcpy(s_st.bf, bf, sizeof bf);
+            }
+        }
     }
-    ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, z ? depth_for(r) : NULL,
-                                               r->stencil_ref & 0xFF);
+    {
+        ID3D11DepthStencilState *ds = z ? depth_for(r) : NULL;
+        UINT ref = r->stencil_ref & 0xFF;
+        if (!s_st.ok || ds != s_st.depth || ref != s_st.sref) {
+            ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, ds, ref);
+            s_st.depth = ds;
+            s_st.sref = ref;
+        }
+    }
     /* The slope term is per pixel, and a pixel here is 1/sy of a guest one (or
      * 1/sx across, when stretched: the larger is the safer bias). */
-    ID3D11DeviceContext_RSSetState(s_ctx, raster_cull(r->poly_offset_fill
-                                                      ? r->poly_offset_scale * (t->sx > t->sy ? t->sx : t->sy) : 0.0f,
-                                                      cull, r->front_face != 0x0900));
+    {
+        ID3D11RasterizerState *rs = raster_cull(r->poly_offset_fill
+                                                ? r->poly_offset_scale * (t->sx > t->sy ? t->sx : t->sy) : 0.0f,
+                                                cull, r->front_face != 0x0900);
+        if (!s_st.ok || rs != s_st.raster) {
+            ID3D11DeviceContext_RSSetState(s_ctx, rs);
+            s_st.raster = rs;
+        }
+    }
     sc.left = (LONG)((float)s->clip_x * t->sx + 0.5f);
     sc.top = (LONG)((float)s->clip_y * t->sy + 0.5f);
     sc.right = (LONG)((float)(s->clip_x + s->width) * t->sx + 0.5f);
     sc.bottom = (LONG)((float)(s->clip_y + s->height) * t->sy + 0.5f);
-    ID3D11DeviceContext_RSSetScissorRects(s_ctx, 1, &sc);
+    if (!s_st.ok || memcmp(&sc, &s_st.sc, sizeof sc)) {
+        ID3D11DeviceContext_RSSetScissorRects(s_ctx, 1, &sc);
+        s_st.sc = sc;
+    }
 
     /* A program draw reads no vertex buffer (the bound layout's elements go
      * unused): its shader fetches from the raw ring by SV_VertexID. */
-    ID3D11DeviceContext_VSSetShader(s_ctx, pvs ? pvs : s_vs, NULL, 0);
     {
+        ID3D11VertexShader *vs = pvs ? pvs : s_vs;
         ID3D11PixelShader *sp = psh_for(&c);
-        ID3D11DeviceContext_PSSetShader(s_ctx, sp ? sp : s_ps, NULL, 0);
+        if (!sp)
+            sp = s_ps;
+        if (!s_st.ok || vs != s_st.vs) {
+            ID3D11DeviceContext_VSSetShader(s_ctx, vs, NULL, 0);
+            s_st.vs = vs;
+        }
+        if (!s_st.ok || sp != s_st.ps) {
+            ID3D11DeviceContext_PSSetShader(s_ctx, sp, NULL, 0);
+            s_st.ps = sp;
+        }
+        s_st.ok = 1;
     }
     {
         /* -DrawLog's F5: leave out one kind of blended draw, to see what a stray
@@ -3214,6 +3300,7 @@ static void d3d11_clear_inner(const Nv2aSurface *s, const Nv2aRenderState *r, ui
         cr.stencil_fail = cr.stencil_zfail = cr.stencil_zpass = 0x1E01;
 
         bind_targets(t, z);
+        state_forget();
         memcpy(k, col, sizeof col);
         k[4] = zval; k[5] = k[6] = k[7] = 0;
         ID3D11DeviceContext_Map(s_ctx, (ID3D11Resource *)s_kb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m);
@@ -4097,6 +4184,7 @@ static void blit_present(Target *t)
     vp.MinDepth = 0;
     vp.MaxDepth = 1;
     ID3D11DeviceContext_RSSetViewports(s_ctx, 1, &vp);
+    state_forget();
     ID3D11DeviceContext_RSSetState(s_ctx, NULL);
     ID3D11DeviceContext_OMSetBlendState(s_ctx, NULL, NULL, 0xFFFFFFFFu);
     ID3D11DeviceContext_OMSetDepthStencilState(s_ctx, NULL, 0);
