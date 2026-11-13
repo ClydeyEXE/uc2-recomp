@@ -1,8 +1,16 @@
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
-index bd36f2a..4ac79ef 100644
+index bd36f2a..3c470d7 100644
 --- a/src/apu/apu_dsp.c
 +++ b/src/apu/apu_dsp.c
-@@ -61,6 +61,8 @@
+@@ -27,6 +27,7 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <math.h>
+ 
+ /* ── DSP command doorbell acknowledgement ────────────────────────────────
+  *
+@@ -61,6 +62,8 @@
   * in the GP/EP; this exists so audio init stops blocking everything behind it.
   */
  #define APU_DSP_ACK_MAX 8
@@ -11,7 +19,7 @@ index bd36f2a..4ac79ef 100644
  #define GP_DOORBELL_OFFSET 0x810u
  static uint32_t s_dsp_ack[APU_DSP_ACK_MAX];
  static int s_dsp_ack_count = -1;
-@@ -163,6 +165,14 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
+@@ -163,13 +166,22 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
          dsp_ack_init();
      if (!d->ram_ptr)
          return;
@@ -26,6 +34,99 @@ index bd36f2a..4ac79ef 100644
      if (s_dsp_ack_auto) {
          uint32_t *slot = dsp_ack_auto_slot(d);
          if (slot && *slot) {
+             static int shown;
+-            if (shown++ < 3)
++            if (shown++ < 3 || (shown < 400 && getenv("RECOMP_APU_BIN_STATS")))
+                 fprintf(stderr, "[APU] DSP doorbell (auto): command 0x%08X"
+-                                " acknowledged\n", *slot);
++                                " acknowledged (hdr %08X %08X %08X %08X)\n",
++                        *slot, slot[-4], slot[-3], slot[-2], slot[-1]);
+             *slot = 0;
+         }
+     }
+@@ -229,9 +241,82 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
+     (void)d;
+ }
+ 
++/* RECOMP_APU_BIN_STATS=1: every 10 s of audio, an [APU-BIN] line with each
++ * mixbin's RMS and peak in dBFS (bins under -90 dB are left out), and an
++ * [APU-GPX] line for each word of the GP's X memory that changed in the
++ * window. DirectSound writes effect parameters (SetI3DL2Listener,
++ * SetEffectData) into the effect state segments there, so the second shows
++ * what the title sets and when. A probe for #5, off by default. */
++static void apu_bin_stats(MCPXAPUState *d,
++                          float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
++{
++    static int on = -1;
++    static double ss[NUM_MIXBINS];
++    static float pk[NUM_MIXBINS];
++    static unsigned frames, windows;
++    static uint32_t gpx[0x1000];
++    static int have_gpx;
++    enum { WINDOW = 15000 };                  /* 1500 frames a second */
++
++    if (on < 0) {
++        const char *e = getenv("RECOMP_APU_BIN_STATS");
++        on = e && *e && atoi(e) != 0;
++    }
++    if (!on)
++        return;
++    for (int b = 0; b < NUM_MIXBINS; b++)
++        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++            float v = mixbins[b][i], a = v < 0 ? -v : v;
++            ss[b] += (double)v * v;
++            if (a > pk[b]) pk[b] = a;
++        }
++    if (++frames < WINDOW)
++        return;
++
++    char line[2048];
++    int n = snprintf(line, sizeof line, "[APU-BIN] w%u", windows);
++    for (int b = 0; b < NUM_MIXBINS; b++) {
++        double rms = sqrt(ss[b] / ((double)WINDOW * NUM_SAMPLES_PER_FRAME));
++        if (pk[b] > 3e-5f && n < (int)sizeof line - 40)
++            n += snprintf(line + n, sizeof line - n, " b%d=%.1f/%.1f", b,
++                          rms > 0 ? 20.0 * log10(rms) : -999.0,
++                          20.0 * log10(pk[b]));
++        ss[b] = 0;
++        pk[b] = 0;
++    }
++    fprintf(stderr, "%s\n", line);
++
++    if (d->ram_ptr) {
++        const uint32_t *x = (const uint32_t *)(d->ram_ptr + 0xFE830000u);
++        int changed = 0;
++        n = snprintf(line, sizeof line, "[APU-GPX] w%u", windows);
++        for (int i = 0; i < 0x1000; i++) {
++            if (have_gpx && x[i] != gpx[i]) {
++                if (changed < 48 && n < (int)sizeof line - 24)
++                    n += snprintf(line + n, sizeof line - n, " %03X:%06X>%06X",
++                                  i, gpx[i] & 0xFFFFFF, x[i] & 0xFFFFFF);
++                changed++;
++            }
++            gpx[i] = x[i];
++        }
++        if (!have_gpx) {
++            int nz = 0;
++            for (int i = 0; i < 0x1000; i++) nz += gpx[i] != 0;
++            fprintf(stderr, "[APU-GPX] w%u first snapshot, %d nonzero words\n",
++                    windows, nz);
++        } else if (changed) {
++            fprintf(stderr, "%s (%d changed)\n", line, changed);
++        }
++        have_gpx = 1;
++    }
++    windows++;
++    frames = 0;
++}
++
+ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+                          float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
+ {
++    apu_bin_stats(d, mixbins);
+     /* Bypass DSP: take mixbin 0 (front-left) and mixbin 1 (front-right)
+      * and write them directly to the monitor frame buffer as the final
+      * EP output.
 diff --git a/src/apu/apu_mmio_hook.c b/src/apu/apu_mmio_hook.c
 index aecce6a..ee56da7 100644
 --- a/src/apu/apu_mmio_hook.c
