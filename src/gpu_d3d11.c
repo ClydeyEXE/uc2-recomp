@@ -4003,6 +4003,17 @@ static int fps_ceiling(void)
     return ceiling;
 }
 
+/* Frames left in which the limiter counts as holding frames back: set when it
+ * waits, so other threads' waits can sleep rather than spin (recomp_manual.c's
+ * fence wait). A few frames' grace, so one frame that needed no wait does not
+ * set them spinning again. */
+static volatile LONG s_limit_hold;
+
+int gpu_limiter_holding(void)
+{
+    return s_limit_hold > 0;
+}
+
 static double limit_wait(void)
 {
     static HANDLE timer;
@@ -4015,6 +4026,7 @@ static double limit_wait(void)
         limit = ceiling;
     if (!limit || !s_ft.qms) {
         next = 0;
+        s_limit_hold = 0;
         return 0.0;
     }
     period = (LONGLONG)(s_ft.qms * 1000.0 / limit);
@@ -4036,6 +4048,10 @@ static double limit_wait(void)
         while ((now = ft_qpc()) < next)
             YieldProcessor();
     }
+    if (now - start > (LONGLONG)(s_ft.qms * 0.1))
+        s_limit_hold = 8;
+    else if (s_limit_hold > 0)
+        s_limit_hold--;
     next = next && now - next < period ? next + period : now + period;
     return (double)(now - start) / s_ft.qms;
 }

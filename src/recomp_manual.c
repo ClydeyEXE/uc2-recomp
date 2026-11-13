@@ -117,6 +117,37 @@ extern volatile uint32_t *xbox_Nv2aRegPtr(uint32_t offset);
 #define NV2A_USER_DMA_GET 0x800044u
 
 /*
+ * While the frame limiter holds frames (gpu_d3d11.c), a wait here is mostly the
+ * limiter's: present waits for the frame before last, and the walker is asleep
+ * until that frame's time comes. Spun out, that pegged a core (the game thread at
+ * 97% at a limit of 160, half of it in this loop). So once a wait has spun
+ * FENCE_SPIN_US and the limiter is holding frames, it sleeps in FENCE_NAP_US steps.
+ * Unlimited, it spins as before: there a wait is short and a sleep would delay
+ * the next frame.
+ */
+extern int gpu_limiter_holding(void);
+#define FENCE_SPIN_US 200
+#define FENCE_NAP_US  250
+
+static void fence_nap(void)
+{
+    static __declspec(thread) HANDLE timer;
+    static __declspec(thread) int tried;
+    LARGE_INTEGER due;
+
+    if (!tried) {
+        tried = 1;
+        timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                       TIMER_ALL_ACCESS);
+    }
+    due.QuadPart = -(LONGLONG)FENCE_NAP_US * 10;
+    if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE))
+        WaitForSingleObject(timer, 5);
+    else
+        Sleep(1);
+}
+
+/*
  * Time the title spends here, by return address, logged every 10 s as [FENCE]:
  * how long the game waits for the GPU (the walker) a second. Present waits for
  * the frame before last (return 0x0038097E or 0x003809BE); Lock waits when a
@@ -213,6 +244,14 @@ void sub_00386B30(void)
                 fprintf(stderr, "[D3D] fence 0x%X: no GPU progress in %u ms (semaphore 0x%X)\n",
                         fence, D3D_FENCE_WAIT_MS, *sem);
             break;
+        }
+        if (s_fence_freq && gpu_limiter_holding()) {
+            LARGE_INTEGER now;
+            QueryPerformanceCounter(&now);
+            if ((now.QuadPart - t0.QuadPart) * 1000000 >= (LONGLONG)FENCE_SPIN_US * s_fence_freq) {
+                fence_nap();
+                continue;
+            }
         }
         SwitchToThread();
     }
