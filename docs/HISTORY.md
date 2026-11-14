@@ -135,3 +135,12 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     VP fed slot b from the filter's channel b % 2, so the front-right bin got the left ear and the right ear went to
     the muted back pair: bins 6 and 7 matched to 0.1 dB in every 10 s window. Slots 0 and 1 now take the left output
     and 2 and 3 the right.
+23. **The menus crackled when the machine was busy.** Going back and forth between the main menu and Instant Action
+    sometimes gave bursts of dropouts: XAudio2 underruns, up to 184 in a two-minute run, 5 s of silence in 4 s of
+    sound. Nothing showed in a `RECOMP_AUDIO_WAV` capture, which holds what was rendered, not when. The APU frame
+    thread fell behind its 43 ms device queue. It yielded the processor once every 32-sample frame, a yield that dates
+    from when voice locks waited on the APU lock, and with every processor busy each yield cost 3-5 ms: eight frames
+    to a 5.3 ms period. At normal priority its 1-3 ms pacing waits also woke 8 ms and more late. It had been like that
+    before the audio work of #5; it only shows when something else loads the machine, so runs came in good and bad
+    stretches. The thread now yields only while another thread waits for its lock, and runs at time-critical
+    priority.

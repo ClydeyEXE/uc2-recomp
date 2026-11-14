@@ -122,7 +122,12 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 - `RECOMP_ZETA_COPY=0` stops carrying depth between depth buffers and colour surfaces at the same address (see
   `zeta_encode` in `src/gpu_d3d11.c`), which brings back distortion effects drawing through walls.
 - `RECOMP_AUDIO_HOST=1` logs `[AUDIO-HOST]` starves, and `RECOMP_AUDIO_WAV=<file>` captures what the APU sends the
-  device. The host counters cannot see holes in the sound; the capture can.
+  device. The host counters cannot see holes in the sound; the capture can. The capture cannot see the device running
+  dry (it holds every period rendered, however late), but each `[AUDIO-HOST] starve wav=<n> ms=<m>` line says m ms
+  of silence was heard just before sample n of it.
+- The APU frame thread runs at time-critical priority and yields once a frame only while another thread waits for its
+  lock: under load, a thread at normal priority that yielded every frame fell behind the 43 ms device queue, and the
+  menus crackled. `RECOMP_APU_PRIORITY=0` leaves it at normal priority.
 - `RECOMP_APU_VOICE_LOG=1` logs every voice start as `[APU-ON]` with its time, handle, format and volume. A sound that
   logs no start was never handed to the APU, so the fault is on the game's side, not in mixing.
 - The GP and EP DSPs are not run (#5). The mixdown (`mcpx_apu_dsp_frame`) mixes the 32 mixbins by what DirectSound

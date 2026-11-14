@@ -18,6 +18,102 @@ index 7e96f14..ebb4642 100644
      apu_mmio_hook.c
      apu_xaudio2.c
      apu_sdl2.c
+diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
+index a6a3657..8576a95 100644
+--- a/src/apu/apu_core.c
++++ b/src/apu/apu_core.c
+@@ -1166,9 +1166,41 @@ static void apu_irq_stats_line(void)
+     s_irq_next_ns = now + 5000000000ull;
+ }
+ 
++/* The frame thread runs above every guest thread. Its pacing waits are a
++ * millisecond or a few, and the device queue holds 43 ms: with the
++ * processors busy (other programs, or the title's own threads, which
++ * KeSetBasePriorityThread can raise as far as TIME_CRITICAL) a thread at
++ * normal priority woke 8 ms and more late from up to a quarter of its
++ * waits, and the queue ran dry. It works well under a millisecond in each 5.3 ms period
++ * and waits the rest. RECOMP_APU_PRIORITY=0 leaves it at normal priority. */
++static void apu_thread_priority(void)
++{
++    const char *e = getenv("RECOMP_APU_PRIORITY");
++
++    if (e && e[0] == '0' && !e[1])
++        return;
++    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL))
++        fprintf(stderr, "[APU] could not raise the frame thread's priority\n");
++}
++
++/* Threads other than the frame thread waiting for d->lock (the software
++ * mixer, the test tone, shutdown). The frame thread holds the lock for its
++ * whole loop and yields once a frame only while this is non-zero (see the
++ * end of the loop): a critical section is not fair, and without the yield
++ * a frame thread running behind real time could keep them out. */
++static volatile LONG s_lock_waiters;
++
++static void apu_lock_outside(MCPXAPUState *d)
++{
++    InterlockedIncrement(&s_lock_waiters);
++    qemu_mutex_lock(&d->lock);
++    InterlockedDecrement(&s_lock_waiters);
++}
++
+ static void *mcpx_apu_frame_thread(void *arg)
+ {
+     MCPXAPUState *d = MCPX_APU_DEVICE(arg);
++    apu_thread_priority();
+     qemu_mutex_lock(&d->lock);
+ 
+     while (!qatomic_read(&d->exiting)) {
+@@ -1275,9 +1307,20 @@ static void *mcpx_apu_frame_thread(void *arg)
+          * it (voice_lock). A critical section is not fair, so the title's
+          * thread starved there indefinitely: Burnout 3 froze on its vehicle
+          * select, blocked in voice_lock at raised IRQL, which in turn held
+-         * off every USB interrupt. */
++         * off every USB interrupt.
++         *
++         * Voice locks have since moved to a spin lock per voice (apu_vp.c),
++         * and the only threads left that take d->lock are the few that go
++         * through apu_lock_outside(). The thread yields only while one of
++         * them waits. Yielding every frame cost the frame thread whatever
++         * remained of the time slice of the thread it yielded to: with every
++         * processor busy (UC2's menus, while the portrait movies load and
++         * play) that came to 3-5 ms a frame, eight frames to a 5.3 ms
++         * period, so rendering fell behind the device, its 43 ms queue ran
++         * dry and the menus crackled. */
+         qemu_mutex_unlock(&d->lock);
+-        SwitchToThread();
++        if (InterlockedCompareExchange(&s_lock_waiters, 0, 0))
++            SwitchToThread();
+         qemu_mutex_lock(&d->lock);
+         if (fe_trapped &&
+             (qatomic_read(&d->regs[NV_PAPU_FECTL]) &
+@@ -1426,7 +1469,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
+ 
+     fprintf(stderr, "[APU] Shutting down MCPX APU...\n");
+ 
+-    qemu_mutex_lock(&d->lock);
++    apu_lock_outside(d);
+     mcpx_apu_wait_for_idle(d);
+     qatomic_set(&d->exiting, true);
+     qemu_cond_signal(&d->cond);
+@@ -1537,7 +1580,7 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
+     g_test_tone.active = true;
+ 
+     /* Make sure waveOut is running - enable SECTL and resume APU thread */
+-    qemu_mutex_lock(&d->lock);
++    apu_lock_outside(d);
+     d->regs[NV_PAPU_SECTL] = NV_PAPU_SECTL_XCNTMODE & ~NV_PAPU_SECTL_XCNTMODE_OFF;
+     d->regs[NV_PAPU_FECTL] = NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
+     /* Initialize empty voice lists so VP frame doesn't crash */
+@@ -1656,7 +1699,7 @@ void apu_mixer_play(int slot, int looping)
+     /* The frame thread takes the APU lock before the mixer lock. */
+     extern MCPXAPUState *g_state;
+     if (g_state) {
+-        qemu_mutex_lock(&g_state->lock);
++        apu_lock_outside(g_state);
+         g_state->pause_requested = false;
+         qemu_cond_signal(&g_state->cond);
+         qemu_mutex_unlock(&g_state->lock);
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
 index bd36f2a..1b89da3 100644
 --- a/src/apu/apu_dsp.c
