@@ -135,7 +135,8 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   - Bins 0, 4, 6 and 8 go left and 1, 5, 7 and 9 go right.
   - Centre (2) and LFE (3) go to both at -3 dB.
   - Bin 10, the I3DL2 send, goes only through an I3DL2 reverb in `apu_reverb.c`, which stands in for the reverb in
-    `xbox.bin`. It defaults to the Generic preset, the only one the game sets.
+    `xbox.bin`. It defaults to the Generic preset, the only one the game sets. Its input is high-passed at 120 Hz,
+    so a steady low hum cannot ring one of the network's modes in one channel.
   - The FX sends (11-31) are dropped; nothing reaches them in UC2.
 
   Switches:

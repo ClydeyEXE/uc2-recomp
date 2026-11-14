@@ -423,10 +423,10 @@ index aecce6a..ee56da7 100644
              /* The value as well as the offset: finding which register carries
 diff --git a/src/apu/apu_reverb.c b/src/apu/apu_reverb.c
 new file mode 100644
-index 0000000..df2528b
+index 0000000..f2eab41
 --- /dev/null
 +++ b/src/apu/apu_reverb.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,357 @@
 +/*
 + * I3DL2 reverb for the MCPX APU's reverb send (mixbin 10).
 + *
@@ -434,7 +434,7 @@ index 0000000..df2528b
 + * I3DL2 reverb takes mixbin 10 as its input. The GP is a passthrough here,
 + * so this computes an equivalent from the listener's twelve I3DL2 fields:
 + *
-+ *   send -> RoomHF shelf -> pre-delay line
++ *   send -> 120 Hz high-pass -> RoomHF shelf -> pre-delay line
 + *     taps at ReflectionsDelay + 0..24 ms         early reflections
 + *     tap at ReflectionsDelay + ReverbDelay
 + *       -> 4 series allpasses (Diffusion)
@@ -448,6 +448,11 @@ index 0000000..df2528b
 + * so the late gain is set by measuring the network's impulse response once
 + * per listener change. It is a reverb with the same parameters, not the
 + * DSP program's arithmetic.
++ *
++ * The high-pass keeps steady low hums out of the network. Its decay holds
++ * down to DC, and a tone that lands on one of its modes rings on in one
++ * output and cancels in the other: DM-Ascension's 52 Hz ambient hum came
++ * out 14 dB louder in the right channel than dry and 22 dB above the left.
 + *
 + * Copyright (c) 2026 ClydeyEXE
 + *
@@ -480,6 +485,7 @@ index 0000000..df2528b
 +#define AP_LEN    1024
 +#define N_LINES   8
 +#define LINE_LEN  4096
++#define HPF_HZ    120.0
 +
 +/* At 48 kHz. Mutually prime, 30-59 ms for the lines. */
 +static const int   k_line_len[N_LINES] = { 1427, 1601, 1867, 2053,
@@ -495,7 +501,8 @@ index 0000000..df2528b
 +    McpxI3dl2 p;
 +    unsigned listener_ver;
 +
-+    /* RoomHF shelf on the input */
++    /* high-pass (biquad, direct form I) and RoomHF shelf on the input */
++    float hp_b0, hp_b1, hp_b2, hp_a1, hp_a2, hp_x1, hp_x2, hp_y1, hp_y2;
 +    float in_a, in_z;
 +
 +    float pre[PRE_LEN];
@@ -548,6 +555,7 @@ index 0000000..df2528b
 +    memset(r->abs_z, 0, sizeof r->abs_z);
 +    memset(r->ap_pos, 0, sizeof r->ap_pos);
 +    r->in_z = 0;
++    r->hp_x1 = r->hp_x2 = r->hp_y1 = r->hp_y2 = 0;
 +    r->pre_pos = 0;
 +    r->line_pos = 0;
 +}
@@ -571,6 +579,16 @@ index 0000000..df2528b
 +    if (p.room > 0) p.room = 0;
 +    if (p.room_hf > 0) p.room_hf = 0;
 +    r->p = p;
++
++    {   /* second-order Butterworth high-pass at HPF_HZ */
++        double w = 2.0 * M_PI * HPF_HZ / fs, al = sin(w) / (2.0 * sqrt(0.5)), cw = cos(w);
++        double a0 = 1.0 + al;
++        r->hp_b0 = (float)((1.0 + cw) / 2.0 / a0);
++        r->hp_b1 = (float)(-(1.0 + cw) / a0);
++        r->hp_b2 = r->hp_b0;
++        r->hp_a1 = (float)(-2.0 * cw / a0);
++        r->hp_a2 = (float)((1.0 - al) / a0);
++    }
 +
 +    c = cos(2.0 * M_PI * p.hf_reference / fs);
 +    {
@@ -626,7 +644,11 @@ index 0000000..df2528b
 +    float y, late_in, o[N_LINES], s, l = 0, rr = 0;
 +    int i, pos;
 +
-+    r->in_z = (1.0f - r->in_a) * x + r->in_a * r->in_z + 1e-25f;
++    y = r->hp_b0 * x + r->hp_b1 * r->hp_x1 + r->hp_b2 * r->hp_x2
++        - r->hp_a1 * r->hp_y1 - r->hp_a2 * r->hp_y2 + 1e-25f;
++    r->hp_x2 = r->hp_x1; r->hp_x1 = x;
++    r->hp_y2 = r->hp_y1; r->hp_y1 = y;
++    r->in_z = (1.0f - r->in_a) * y + r->in_a * r->in_z + 1e-25f;
 +    pos = r->pre_pos;
 +    r->pre[pos] = r->in_z;
 +

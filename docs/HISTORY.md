@@ -144,3 +144,9 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     before the audio work of #5; it only shows when something else loads the machine, so runs came in good and bad
     stretches. The thread now yields only while another thread waits for its lock, and runs at time-critical
     priority.
+24. **Spots on DM-Ascension were much louder in one ear.** A steady 52 Hz ambient hum reaches the reverb send, and the
+    reverb's feedback network decays at full length down to DC: a tone that lands on one of its modes rings on in one
+    output and cancels in the other. At one spawn the right channel ran 6.3 dB above the left, the hum 14 dB above its
+    dry level on the right and 22 dB above the left (#5). The reverb's input is now high-passed at 120 Hz; the hum
+    comes out level and the right channel drops 6.7 dB, while the decay and level above 200 Hz are unchanged. Before
+    the reverb, the send went dry into the left channel and that spot was louder still, on the left.
