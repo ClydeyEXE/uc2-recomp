@@ -126,3 +126,12 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     (`patches/xboxrecomp-gpu-backend.patch`), and the calibration comes out exact. The frame rate never mattered: the
     delta is unclamped up to the level's 0.0005-0.4 s, and `tools/tick_rates.py` measured the same movement, fire and
     timers at 60, 144, 240 and no limit.
+22. **Matches were louder on the left, and 3D sounds had no left/right.** The GP and EP DSPs are not run, so the
+    mixdown stands in for them, and it summed even mixbins left and odd right (#5). That put bin 10, the I3DL2 reverb
+    send, dry into the left ear (along with the centre bin), and the LFE bin into the right: in matches the left channel
+    ran 1-6 dB louder. Bins are now mixed by what DirectSound uses them for, and bin 10 goes through a reverb with the
+    game's one listener setting (I3DL2 Generic, set once at audio init). Separately, a 3D voice's first four slots are
+    its HRTF submixes, which DirectSound sets to bins 6, 8, 7, 9 (front-left, back-left, front-right, back-right). The
+    VP fed slot b from the filter's channel b % 2, so the front-right bin got the left ear and the right ear went to
+    the muted back pair: bins 6 and 7 matched to 0.1 dB in every 10 s window. Slots 0 and 1 now take the left output
+    and 2 and 3 the right.

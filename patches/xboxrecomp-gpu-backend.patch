@@ -1,8 +1,32 @@
+diff --git a/src/apu/CMakeLists.txt b/src/apu/CMakeLists.txt
+index 7e96f14..ebb4642 100644
+--- a/src/apu/CMakeLists.txt
++++ b/src/apu/CMakeLists.txt
+@@ -2,13 +2,14 @@
+ # Extracted from xemu (https://github.com/xemu-project/xemu)
+ #
+ # Voice Processor (VP): ADPCM/PCM decode, sample mixing, envelopes, filters
+-# Global Processor (GP): Stub - effects bypass
++# Global Processor (GP): Stub - effects bypass; an I3DL2 reverb stands in for its reverb
+ # Encode Processor (EP): Stub - direct mixbin passthrough
+ 
+ add_library(xbox_apu STATIC
+     apu_core.c
+     apu_vp.c
+     apu_dsp.c
++    apu_reverb.c
+     apu_mmio_hook.c
+     apu_xaudio2.c
+     apu_sdl2.c
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
-index bd36f2a..6ee4044 100644
+index bd36f2a..1b89da3 100644
 --- a/src/apu/apu_dsp.c
 +++ b/src/apu/apu_dsp.c
-@@ -27,6 +27,7 @@
+@@ -24,9 +24,11 @@
+ 
+ #include "apu_state.h"
+ #include "fpconv.h"
++#include "apu_reverb.h"
  
  #include <stdlib.h>
  #include <string.h>
@@ -10,7 +34,7 @@ index bd36f2a..6ee4044 100644
  
  /* ── DSP command doorbell acknowledgement ────────────────────────────────
   *
-@@ -61,6 +62,8 @@
+@@ -61,6 +63,8 @@
   * in the GP/EP; this exists so audio init stops blocking everything behind it.
   */
  #define APU_DSP_ACK_MAX 8
@@ -19,7 +43,7 @@ index bd36f2a..6ee4044 100644
  #define GP_DOORBELL_OFFSET 0x810u
  static uint32_t s_dsp_ack[APU_DSP_ACK_MAX];
  static int s_dsp_ack_count = -1;
-@@ -99,21 +102,54 @@ static void dsp_ack_init(void)
+@@ -99,21 +103,81 @@ static void dsp_ack_init(void)
                  s_dsp_ack_count, s_dsp_ack[0]);
  }
  
@@ -43,7 +67,8 @@ index bd36f2a..6ee4044 100644
 + * -3 dB. The reverb send and the FX sends are inputs to GP effects and on
 + * hardware are heard only through them, never dry: summing bin 10 straight
 + * in put a dry copy of every 3D sound in the left ear (matches ran 1-6 dB
-+ * louder on the left, #5). A title whose FX-send effects feed the speakers
++ * louder on the left, #5). The send goes through the reverb in
++ * apu_reverb.c instead. A title whose FX-send effects feed the speakers
 + * loses those sounds until its effects are modelled.
 + *
 + * RECOMP_APU_MIXDOWN_ALL=0 reads bins 0 and 1 only; =parity is the previous
@@ -70,6 +95,32 @@ index bd36f2a..6ee4044 100644
      }
 -    return on;
 +    return mode;
++}
++
++/* The reverb on the send (bin 10), in the by-meaning mixdown only.
++ * RECOMP_APU_REVERB=0 turns it off, =wet plays the reverb alone (no dry
++ * bins), for listening to it or measuring it. RECOMP_APU_REVERB_PING=<s>
++ * adds a unit impulse to the send every s seconds, so a capture holds the
++ * reverb's impulse response as the game's output path renders it. */
++enum { REVERB_OFF, REVERB_ON, REVERB_WET };
++static ApuReverb *s_reverb;
++static int s_reverb_mode = -1;
++static unsigned s_ping_every, s_ping_count;
++
++static void reverb_mode_init(void)
++{
++    const char *e = getenv("RECOMP_APU_REVERB");
++    const char *ping = getenv("RECOMP_APU_REVERB_PING");
++    if (!e || !*e)
++        s_reverb_mode = REVERB_ON;
++    else if (!strcmp(e, "wet"))
++        s_reverb_mode = REVERB_WET;
++    else
++        s_reverb_mode = atoi(e) != 0 ? REVERB_ON : REVERB_OFF;
++    s_ping_every = ping && *ping ? (unsigned)(atof(ping) * 48000.0) : 0;
++    fprintf(stderr, "[APU] reverb on the I3DL2 send: %s%s\n",
++            s_reverb_mode == REVERB_ON ? "on" : s_reverb_mode == REVERB_WET
++            ? "wet only" : "off", s_ping_every ? ", with pings" : "");
  }
  
 +#define MIX_M3DB 0.70710678f
@@ -83,7 +134,7 @@ index bd36f2a..6ee4044 100644
  /* GPRST (GP region + 0xFFFC): the GP runs only with both reset bits set, as
   * in xemu's gp_write. Nothing else models the GP, so this is kept for the
   * =auto ack alone. Before the first write the GP counts as running: a title
-@@ -163,13 +199,22 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
+@@ -163,13 +227,22 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
          dsp_ack_init();
      if (!d->ram_ptr)
          return;
@@ -108,7 +159,25 @@ index bd36f2a..6ee4044 100644
              *slot = 0;
          }
      }
-@@ -229,9 +274,82 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
+@@ -199,6 +272,8 @@ void mcpx_apu_dsp_init(MCPXAPUState *d)
+     /* Allocate minimal DSP state for GP and EP.
+      * We need these to exist so reset doesn't crash,
+      * but they won't actually run DSP programs. */
++    if (!s_reverb)
++        s_reverb = apu_reverb_create(48000.0f);
+     d->gp.dsp = (DSPState *)calloc(1, sizeof(DSPState));
+     d->ep.dsp = (DSPState *)calloc(1, sizeof(DSPState));
+ 
+@@ -216,6 +291,8 @@ void mcpx_apu_dsp_init(MCPXAPUState *d)
+  * Safe to call twice. */
+ void mcpx_apu_dsp_finalize(MCPXAPUState *d)
+ {
++    apu_reverb_destroy(s_reverb);
++    s_reverb = NULL;
+     free(d->gp.dsp);
+     free(d->ep.dsp);
+     d->gp.dsp = NULL;
+@@ -229,9 +306,105 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
      (void)d;
  }
  
@@ -187,11 +256,34 @@ index bd36f2a..6ee4044 100644
  void mcpx_apu_dsp_frame(MCPXAPUState *d,
                           float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
  {
++    float wet_l[NUM_SAMPLES_PER_FRAME], wet_r[NUM_SAMPLES_PER_FRAME];
++    float dry = 1.0f;
++
 +    apu_bin_stats(d, mixbins);
++    memset(wet_l, 0, sizeof wet_l);
++    memset(wet_r, 0, sizeof wet_r);
++    if (s_reverb_mode < 0)
++        reverb_mode_init();
++    if (s_reverb && s_reverb_mode != REVERB_OFF &&
++        mcpx_apu_mixdown_mode() == MIXDOWN_MEANING) {
++        float send[NUM_SAMPLES_PER_FRAME];
++        memcpy(send, mixbins[10], sizeof send);
++        if (s_ping_every) {
++            for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
++                if (++s_ping_count >= s_ping_every) {
++                    s_ping_count = 0;
++                    send[i] += 1.0f;
++                }
++        }
++        apu_reverb_poll_listener(s_reverb);
++        apu_reverb_process(s_reverb, send, wet_l, wet_r, NUM_SAMPLES_PER_FRAME);
++        if (s_reverb_mode == REVERB_WET)
++            dry = 0.0f;
++    }
      /* Bypass DSP: take mixbin 0 (front-left) and mixbin 1 (front-right)
       * and write them directly to the monitor frame buffer as the final
       * EP output.
-@@ -273,12 +391,18 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+@@ -273,12 +446,20 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
               * Gating the HRTF submix override was tried first and did not fix
               * it, so the defect is the width of this mixdown and nothing else.
               *
@@ -211,6 +303,8 @@ index bd36f2a..6ee4044 100644
 +                    left  += s_bin_l[b] * mixbins[b][i];
 +                    right += s_bin_r[b] * mixbins[b][i];
 +                }
++                left = dry * left + wet_l[i];
++                right = dry * right + wet_r[i];
 +            } else if (mode == MIXDOWN_PARITY) {
                  left = 0.0f;
                  right = 0.0f;
@@ -231,6 +325,409 @@ index aecce6a..ee56da7 100644
          static unsigned n;
          if (n++ < 400) {
              /* The value as well as the offset: finding which register carries
+diff --git a/src/apu/apu_reverb.c b/src/apu/apu_reverb.c
+new file mode 100644
+index 0000000..df2528b
+--- /dev/null
++++ b/src/apu/apu_reverb.c
+@@ -0,0 +1,335 @@
++/*
++ * I3DL2 reverb for the MCPX APU's reverb send (mixbin 10).
++ *
++ * On hardware the GP runs the title's effects image, and an XDK image's
++ * I3DL2 reverb takes mixbin 10 as its input. The GP is a passthrough here,
++ * so this computes an equivalent from the listener's twelve I3DL2 fields:
++ *
++ *   send -> RoomHF shelf -> pre-delay line
++ *     taps at ReflectionsDelay + 0..24 ms         early reflections
++ *     tap at ReflectionsDelay + ReverbDelay
++ *       -> 4 series allpasses (Diffusion)
++ *       -> 8-line feedback delay network           late reverberation
++ *          Householder feedback, lengths scaled by Density, each line
++ *          with a one-pole absorption filter giving DecayTime at low
++ *          frequencies and DecayTime x DecayHFRatio at HFReference.
++ *
++ * Levels follow the I3DL2 definitions as energy relative to the input: the
++ * early taps sum to Room + Reflections and the late tail to Room + Reverb,
++ * so the late gain is set by measuring the network's impulse response once
++ * per listener change. It is a reverb with the same parameters, not the
++ * DSP program's arithmetic.
++ *
++ * Copyright (c) 2026 ClydeyEXE
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++
++#include "apu_reverb.h"
++
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifndef M_PI
++#define M_PI 3.14159265358979323846
++#endif
++
++const McpxI3dl2 mcpx_i3dl2_generic = {
++    -1000, -100, 0.0f, 1.49f, 0.83f, -2602, 0.007f, 200, 0.011f,
++    100.0f, 100.0f, 5000.0f
++};
++
++#define PRE_LEN   32768                  /* 0.68 s at 48 kHz: 0.3 + 0.1 + taps */
++#define PRE_MASK  (PRE_LEN - 1)
++#define N_TAPS    8
++#define N_AP      4
++#define AP_LEN    1024
++#define N_LINES   8
++#define LINE_LEN  4096
++
++/* At 48 kHz. Mutually prime, 30-59 ms for the lines. */
++static const int   k_line_len[N_LINES] = { 1427, 1601, 1867, 2053,
++                                           2251, 2399, 2617, 2833 };
++static const int   k_ap_len[N_AP]      = { 142, 107, 379, 277 };
++static const float k_tap_ms[N_TAPS]    = { 0.0f, 2.3f, 4.9f, 7.6f,
++                                           10.8f, 14.2f, 18.5f, 23.9f };
++static const float k_tap_gain[N_TAPS]  = { 1.0f, 0.9f, 0.8f, 0.72f,
++                                           0.64f, 0.56f, 0.5f, 0.44f };
++
++struct ApuReverb {
++    float fs;
++    McpxI3dl2 p;
++    unsigned listener_ver;
++
++    /* RoomHF shelf on the input */
++    float in_a, in_z;
++
++    float pre[PRE_LEN];
++    int   pre_pos;
++    int   tap_d[N_TAPS];
++    float tap_g[N_TAPS];                 /* includes early_gain */
++    int   late_d;
++
++    float ap[N_AP][AP_LEN];
++    int   ap_len[N_AP], ap_pos[N_AP];
++    float ap_g;
++
++    float line[N_LINES][LINE_LEN];
++    int   line_len[N_LINES], line_pos;
++    float abs_b[N_LINES], abs_a[N_LINES], abs_z[N_LINES];
++    float late_gain;
++};
++
++/* One-pole y = b x + a y[-1] with gain 1 at DC... solved for the pole that
++ * gives power gain k (0 < k <= 1) at cos(w) = c. */
++static float one_pole_for(float k, float c)
++{
++    double A = (double)k - 1.0, B = 2.0 - 2.0 * k * c, disc;
++    if (A > -1e-9)
++        return 0.0f;
++    disc = B * B - 4.0 * A * A;
++    if (disc < 0)
++        disc = 0;
++    double a = (-B + sqrt(disc)) / (2.0 * A);
++    if (a < 0) a = 0;
++    if (a > 0.9999) a = 0.9999;
++    return (float)a;
++}
++
++static float mb_to_gain(double mb)
++{
++    return (float)pow(10.0, mb / 2000.0);
++}
++
++static float clampf_(float v, float lo, float hi)
++{
++    return v < lo ? lo : v > hi ? hi : v;
++}
++
++static void reverb_clear(ApuReverb *r)
++{
++    memset(r->pre, 0, sizeof r->pre);
++    memset(r->ap, 0, sizeof r->ap);
++    memset(r->line, 0, sizeof r->line);
++    memset(r->abs_z, 0, sizeof r->abs_z);
++    memset(r->ap_pos, 0, sizeof r->ap_pos);
++    r->in_z = 0;
++    r->pre_pos = 0;
++    r->line_pos = 0;
++}
++
++/* Everything but late_gain. */
++static void reverb_coeffs(ApuReverb *r, const McpxI3dl2 *in)
++{
++    McpxI3dl2 p = *in;
++    float fs = r->fs, sc = fs / 48000.0f;
++    double c;
++
++    p.decay_time = clampf_(p.decay_time, 0.1f, 20.0f);
++    p.decay_hf_ratio = clampf_(p.decay_hf_ratio, 0.1f, 2.0f);
++    p.reflections_delay = clampf_(p.reflections_delay, 0.0f, 0.3f);
++    p.reverb_delay = clampf_(p.reverb_delay, 0.0f, 0.1f);
++    p.diffusion = clampf_(p.diffusion, 0.0f, 100.0f);
++    p.density = clampf_(p.density, 0.0f, 100.0f);
++    p.hf_reference = clampf_(p.hf_reference, 20.0f, 20000.0f);
++    if (p.hf_reference > 0.45f * fs)
++        p.hf_reference = 0.45f * fs;
++    if (p.room > 0) p.room = 0;
++    if (p.room_hf > 0) p.room_hf = 0;
++    r->p = p;
++
++    c = cos(2.0 * M_PI * p.hf_reference / fs);
++    {
++        float g = mb_to_gain(p.room_hf);
++        r->in_a = one_pole_for(g * g, (float)c);
++    }
++
++    /* early taps */
++    {
++        int base = (int)(p.reflections_delay * fs + 0.5f);
++        float e = 0, eg;
++        for (int i = 0; i < N_TAPS; i++) {
++            r->tap_d[i] = base + (int)(k_tap_ms[i] * 0.001f * fs + 0.5f);
++            if (r->tap_d[i] > PRE_LEN - 1) r->tap_d[i] = PRE_LEN - 1;
++            e += k_tap_gain[i] * k_tap_gain[i];
++        }
++        eg = mb_to_gain(p.room + p.reflections) / sqrtf(e);
++        for (int i = 0; i < N_TAPS; i++)
++            r->tap_g[i] = k_tap_gain[i] * eg;
++    }
++
++    /* late: the network's own delay is part of the onset */
++    {
++        float dens = 0.5f + 0.5f * p.density / 100.0f;
++        int min_len = LINE_LEN;
++        double t60 = p.decay_time;
++        double t60hf = p.decay_time * (p.decay_hf_ratio < 1.0f ? p.decay_hf_ratio : 1.0f);
++        for (int i = 0; i < N_LINES; i++) {
++            int m = (int)(k_line_len[i] * dens * sc + 0.5f);
++            if (m > LINE_LEN - 1) m = LINE_LEN - 1;
++            if (m < 16) m = 16;
++            r->line_len[i] = m;
++            if (m < min_len) min_len = m;
++            double glf = pow(10.0, -3.0 * m / (fs * t60));
++            double ghf = pow(10.0, -3.0 * m / (fs * t60hf));
++            float a = one_pole_for((float)((ghf / glf) * (ghf / glf)), (float)c);
++            r->abs_a[i] = a;
++            r->abs_b[i] = (float)(glf * (1.0 - a));
++        }
++        int ld = (int)((p.reflections_delay + p.reverb_delay) * fs + 0.5f) - min_len;
++        r->late_d = ld < 0 ? 0 : ld > PRE_LEN - 1 ? PRE_LEN - 1 : ld;
++        for (int i = 0; i < N_AP; i++) {
++            int m = (int)(k_ap_len[i] * sc + 0.5f);
++            r->ap_len[i] = m < 1 ? 1 : m > AP_LEN ? AP_LEN : m;
++        }
++        r->ap_g = 0.7f * p.diffusion / 100.0f;
++    }
++}
++
++/* One input sample; returns the wet pair through *l, *r. */
++static inline void reverb_tick(ApuReverb *r, float x, float *ol, float *orr)
++{
++    float y, late_in, o[N_LINES], s, l = 0, rr = 0;
++    int i, pos;
++
++    r->in_z = (1.0f - r->in_a) * x + r->in_a * r->in_z + 1e-25f;
++    pos = r->pre_pos;
++    r->pre[pos] = r->in_z;
++
++    for (i = 0; i < N_TAPS; i++) {
++        y = r->tap_g[i] * r->pre[(pos - r->tap_d[i]) & PRE_MASK];
++        if (i & 1) rr += y; else l += y;
++    }
++
++    late_in = r->pre[(pos - r->late_d) & PRE_MASK];
++    for (i = 0; i < N_AP; i++) {
++        int p = r->ap_pos[i], m = r->ap_len[i];
++        float d = r->ap[i][p];
++        float w = late_in + r->ap_g * d;
++        late_in = d - r->ap_g * w;
++        r->ap[i][p] = w;
++        r->ap_pos[i] = p + 1 < m ? p + 1 : 0;
++    }
++
++    s = 0;
++    for (i = 0; i < N_LINES; i++) {
++        int rd = r->line_pos - r->line_len[i];
++        float v = r->line[i][rd & (LINE_LEN - 1)];
++        v = r->abs_b[i] * v + r->abs_a[i] * r->abs_z[i];
++        r->abs_z[i] = v;
++        o[i] = v;
++        s += v;
++    }
++    s *= 2.0f / N_LINES;
++    for (i = 0; i < N_LINES; i++)
++        r->line[i][r->line_pos & (LINE_LEN - 1)] =
++            o[i] - s + ((i & 2) ? -late_in : late_in);
++    r->line_pos = (r->line_pos + 1) & (LINE_LEN - 1);
++    r->pre_pos = (pos + 1) & PRE_MASK;
++
++    l  += r->late_gain * (o[0] + o[2] - o[4] + o[6]);
++    rr += r->late_gain * (o[1] - o[3] + o[5] + o[7]);
++    *ol = l;
++    *orr = rr;
++}
++
++/* The late tail's energy for a unit impulse at late_gain 1: simulated for up
++ * to 2 s, and the rest taken as the exponential the decay time gives. */
++static double late_energy(const ApuReverb *src)
++{
++    ApuReverb *t = (ApuReverb *)malloc(sizeof *t);
++    double e = 0, e_last = 0;
++    int n_max, last, i;
++    float l, rr;
++
++    if (!t)
++        return 1.0;
++    memcpy(t, src, sizeof *t);
++    reverb_clear(t);
++    for (i = 0; i < N_TAPS; i++) t->tap_g[i] = 0;
++    t->late_gain = 1.0f;
++    n_max = (int)(t->fs * (t->p.decay_time < 2.0f ? t->p.decay_time : 2.0f));
++    last = (int)(0.01f * t->fs);
++    for (i = 0; i < n_max; i++) {
++        reverb_tick(t, i == 0 ? 1.0f : 0.0f, &l, &rr);
++        double v = (double)l * l + (double)rr * rr;
++        e += v;
++        if (i >= n_max - last) e_last += v;
++    }
++    /* remaining: density e_last/last per sample, falling 60 dB per T */
++    e += (e_last / last) * (t->p.decay_time * t->fs) / (6.0 * log(10.0)) ;
++    free(t);
++    return e > 1e-12 ? e / 2.0 : 1.0;    /* per channel */
++}
++
++void apu_reverb_set(ApuReverb *r, const McpxI3dl2 *p)
++{
++    reverb_coeffs(r, p);
++    double e = late_energy(r);
++    r->late_gain = mb_to_gain(r->p.room + r->p.reverb) / (float)sqrt(e);
++    fprintf(stderr, "[APU] reverb: room %d hf %d, decay %.2f s x %.2f, refl %d"
++            " @ %.0f ms, reverb %d @ %.0f ms, diff %.0f dens %.0f, hf ref %.0f\n",
++            (int)r->p.room, (int)r->p.room_hf, r->p.decay_time,
++            r->p.decay_hf_ratio, (int)r->p.reflections,
++            r->p.reflections_delay * 1000, (int)r->p.reverb,
++            r->p.reverb_delay * 1000, r->p.diffusion, r->p.density,
++            r->p.hf_reference);
++}
++
++ApuReverb *apu_reverb_create(float sample_rate)
++{
++    ApuReverb *r = (ApuReverb *)calloc(1, sizeof *r);
++    if (!r)
++        return NULL;
++    r->fs = sample_rate;
++    apu_reverb_set(r, &mcpx_i3dl2_generic);
++    return r;
++}
++
++void apu_reverb_destroy(ApuReverb *r)
++{
++    free(r);
++}
++
++void apu_reverb_process(ApuReverb *r, const float *in, float *outl,
++                        float *outr, int n)
++{
++    for (int i = 0; i < n; i++) {
++        float l, rr;
++        reverb_tick(r, in[i], &l, &rr);
++        outl[i] += l;
++        outr[i] += rr;
++    }
++}
++
++/* The listener, handed from whatever thread sets it to the frame thread.
++ * The version is bumped after the copy is written and read before and after
++ * the copy is taken, so a torn read is retried at the next frame. */
++static McpxI3dl2 s_listener;
++static volatile unsigned s_listener_ver;
++
++void mcpx_apu_set_i3dl2(const McpxI3dl2 *p)
++{
++    s_listener_ver++;                     /* odd: being written */
++    s_listener = *p;
++    s_listener_ver++;
++}
++
++void apu_reverb_poll_listener(ApuReverb *r)
++{
++    unsigned v = s_listener_ver;
++    McpxI3dl2 p;
++
++    if (v == r->listener_ver || (v & 1))
++        return;
++    p = s_listener;
++    if (s_listener_ver != v)
++        return;
++    r->listener_ver = v;
++    apu_reverb_set(r, &p);
++}
+diff --git a/src/apu/apu_reverb.h b/src/apu/apu_reverb.h
+new file mode 100644
+index 0000000..9fafdfe
+--- /dev/null
++++ b/src/apu/apu_reverb.h
+@@ -0,0 +1,56 @@
++/*
++ * I3DL2 reverb for the MCPX APU's reverb send (mixbin 10).
++ *
++ * The GP's DSP programs are not run (apu_dsp.c is a passthrough), so the
++ * reverb the title's effects image would apply is computed here instead,
++ * from the twelve I3DL2 listener fields.
++ *
++ * Copyright (c) 2026 ClydeyEXE
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ */
++#pragma once
++
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* DSI3DL2LISTENER's fields, in its order and units: levels in millibels,
++ * times in seconds, diffusion and density in percent, HF reference in Hz. */
++typedef struct McpxI3dl2 {
++    int32_t room, room_hf;
++    float   room_rolloff;            /* per source; not used here */
++    float   decay_time, decay_hf_ratio;
++    int32_t reflections;
++    float   reflections_delay;
++    int32_t reverb;
++    float   reverb_delay;
++    float   diffusion, density, hf_reference;
++} McpxI3dl2;
++
++/* The I3DL2 "Generic" preset, DirectSound's default listener. */
++extern const McpxI3dl2 mcpx_i3dl2_generic;
++
++/* Sets the listener the reverb follows. Any thread; the APU frame thread
++ * picks it up at its next frame. */
++void mcpx_apu_set_i3dl2(const McpxI3dl2 *p);
++
++typedef struct ApuReverb ApuReverb;
++
++ApuReverb *apu_reverb_create(float sample_rate);
++void apu_reverb_destroy(ApuReverb *r);
++void apu_reverb_set(ApuReverb *r, const McpxI3dl2 *p);
++/* in: n mono samples of the send; adds the wet signal into outl/outr. */
++void apu_reverb_process(ApuReverb *r, const float *in, float *outl,
++                        float *outr, int n);
++/* Reads a listener set by mcpx_apu_set_i3dl2 since the last call. */
++void apu_reverb_poll_listener(ApuReverb *r);
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
 index 94e57da..bef9ab1 100644
 --- a/src/apu/apu_vp.c

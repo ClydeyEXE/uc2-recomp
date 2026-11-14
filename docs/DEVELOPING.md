@@ -125,6 +125,25 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   device. The host counters cannot see holes in the sound; the capture can.
 - `RECOMP_APU_VOICE_LOG=1` logs every voice start as `[APU-ON]` with its time, handle, format and volume. A sound that
   logs no start was never handed to the APU, so the fault is on the game's side, not in mixing.
+- The GP and EP DSPs are not run (#5). The mixdown (`mcpx_apu_dsp_frame`) mixes the 32 mixbins by what DirectSound
+  uses them for:
+  - Bins 0, 4, 6 and 8 go left and 1, 5, 7 and 9 go right.
+  - Centre (2) and LFE (3) go to both at -3 dB.
+  - Bin 10, the I3DL2 send, goes only through an I3DL2 reverb in `apu_reverb.c`, which stands in for the reverb in
+    `xbox.bin`. It defaults to the Generic preset, the only one the game sets.
+  - The FX sends (11-31) are dropped; nothing reaches them in UC2.
+
+  Switches:
+  - `RECOMP_APU_REVERB=0` turns the reverb off, and `=wet` plays it alone.
+  - `RECOMP_APU_REVERB_PING=<s>` adds an impulse to the send every s seconds, so a capture holds the reverb's
+    impulse response: `python -I tools/audio_check.py ir <wav>` measures RT60 and levels from it. `balance` reports
+    left/right levels and clipping, and `clip` cuts A/B clips.
+  - `RECOMP_APU_MIXDOWN_ALL=parity` brings back the old even-left/odd-right sum, and `=0` plays bins 0/1 only.
+  - `RECOMP_APU_BIN_STATS=1` logs each bin's level every 10 s (`[APU-BIN]`), each voice's bins, volumes and HRTF state
+    (`[APU-3D]`, `[APU-2D]`), and every GP command.
+  - A 3D sound is two voices. A mono 2D voice sends to bin 10 and to bin 31 (the multipass bin). A 3D voice reads bin 31
+    and applies the HRTF into bins 6/8/7/9 (XTLK front-left, back-left, front-right, back-right). Slots 0/1 take the
+    filter's left output and 2/3 its right; `RECOMP_APU_HRTF_PAIRING=0` restores the old `b % 2` pairing.
 - Visibility tests are D3D11 occlusion queries, answered a frame or so later; `RECOMP_GPU_STATS=1` counts them.
   `RECOMP_VIS_PIXELS=<n>` answers n pixels at once instead (307200, a full 640x480, was the old behaviour) and logs
   each caller as `[VIS]`. With 0, everything the game culls by these tests disappears.
