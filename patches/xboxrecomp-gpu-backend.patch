@@ -1,5 +1,5 @@
 diff --git a/src/apu/apu_dsp.c b/src/apu/apu_dsp.c
-index bd36f2a..3c470d7 100644
+index bd36f2a..6ee4044 100644
 --- a/src/apu/apu_dsp.c
 +++ b/src/apu/apu_dsp.c
 @@ -27,6 +27,7 @@
@@ -19,7 +19,71 @@ index bd36f2a..3c470d7 100644
  #define GP_DOORBELL_OFFSET 0x810u
  static uint32_t s_dsp_ack[APU_DSP_ACK_MAX];
  static int s_dsp_ack_count = -1;
-@@ -163,13 +166,22 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
+@@ -99,21 +102,54 @@ static void dsp_ack_init(void)
+                 s_dsp_ack_count, s_dsp_ack[0]);
+ }
+ 
+-/* SUM EVERY MIXBIN THE GUEST ROUTED TO, NOT JUST THE FIRST TWO.
++/* HOW THE MIXBINS REACH THE TWO OUTPUT CHANNELS.
+  *
+- * Default ON. RECOMP_APU_MIXDOWN_ALL=0 restores the previous two-bin read,
+- * because this changes audible output for every title and an escape hatch
+- * costs one branch. */
+-static int mcpx_apu_mixdown_all(void)
++ * The XDK's DirectSound gives the 32 bins fixed meanings, and the GP image
++ * wires its effects by them (UC2's xbox.bin feeds its I3DL2 reverb from bin
++ * 10 and its crosstalk canceller from bins 6-9):
++ *
++ *     0 FL  1 FR  2 C  3 LFE  4 BL  5 BR       speakers
++ *     6 FL  7 FR  8 BL  9 BR                   HRTF (crosstalk) submixes
++ *     10                                       I3DL2 reverb send
++ *     11-31                                    FX sends 0-20
++ *
++ * Speaker and HRTF bins go to their side; centre and LFE go to both at
++ * -3 dB. The reverb send and the FX sends are inputs to GP effects and on
++ * hardware are heard only through them, never dry: summing bin 10 straight
++ * in put a dry copy of every 3D sound in the left ear (matches ran 1-6 dB
++ * louder on the left, #5). A title whose FX-send effects feed the speakers
++ * loses those sounds until its effects are modelled.
++ *
++ * RECOMP_APU_MIXDOWN_ALL=0 reads bins 0 and 1 only; =parity is the previous
++ * mixdown (even bins left, odd right, every bin). */
++enum { MIXDOWN_FRONT, MIXDOWN_PARITY, MIXDOWN_MEANING };
++static int mcpx_apu_mixdown_mode(void)
+ {
+-    static int on = -1;
+-    if (on < 0) {
++    static int mode = -1;
++    if (mode < 0) {
+         const char *e = getenv("RECOMP_APU_MIXDOWN_ALL");
+-        on = (e && *e) ? (atoi(e) != 0) : 1;
++        if (!e || !*e)
++            mode = MIXDOWN_MEANING;
++        else if (!strcmp(e, "parity"))
++            mode = MIXDOWN_PARITY;
++        else
++            mode = atoi(e) != 0 ? MIXDOWN_MEANING : MIXDOWN_FRONT;
++        fprintf(stderr, "[APU] mixdown: %s\n",
++                mode == MIXDOWN_MEANING ? "by bin meaning"
++                : mode == MIXDOWN_PARITY ? "even bins left, odd right"
++                : "bins 0 and 1 only");
+     }
+-    return on;
++    return mode;
+ }
+ 
++#define MIX_M3DB 0.70710678f
++static const float s_bin_l[10] = {
++    1, 0, MIX_M3DB, MIX_M3DB, 1, 0,   1, 0, 1, 0
++};
++static const float s_bin_r[10] = {
++    0, 1, MIX_M3DB, MIX_M3DB, 0, 1,   0, 1, 0, 1
++};
++
+ /* GPRST (GP region + 0xFFFC): the GP runs only with both reset bits set, as
+  * in xemu's gp_write. Nothing else models the GP, so this is kept for the
+  * =auto ack alone. Before the first write the GP counts as running: a title
+@@ -163,13 +199,22 @@ void mcpx_apu_dsp_ack_poll(MCPXAPUState *d)
          dsp_ack_init();
      if (!d->ram_ptr)
          return;
@@ -44,7 +108,7 @@ index bd36f2a..3c470d7 100644
              *slot = 0;
          }
      }
-@@ -229,9 +241,82 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
+@@ -229,9 +274,82 @@ void mcpx_apu_update_dsp_preference(MCPXAPUState *d)
      (void)d;
  }
  
@@ -127,6 +191,30 @@ index bd36f2a..3c470d7 100644
      /* Bypass DSP: take mixbin 0 (front-left) and mixbin 1 (front-right)
       * and write them directly to the monitor frame buffer as the final
       * EP output.
+@@ -273,12 +391,18 @@ void mcpx_apu_dsp_frame(MCPXAPUState *d,
+              * Gating the HRTF submix override was tried first and did not fix
+              * it, so the defect is the width of this mixdown and nothing else.
+              *
+-             * Even bins left, odd bins right, which preserves the stereo
+-             * pairing the guest set up -- bins 6/7 and 8/9 arrive with matched
+-             * counts. This is not what a real EP does; it is the cheapest
+-             * mixdown that stops discarding audio. */
++             * Even bins left, odd bins right was the first fix; the bins
++             * are now mixed by what they mean (see mcpx_apu_mixdown_mode). */
+             float left, right;
+-            if (mcpx_apu_mixdown_all()) {
++            int mode = mcpx_apu_mixdown_mode();
++            if (mode == MIXDOWN_MEANING) {
++                left = 0.0f;
++                right = 0.0f;
++                for (int b = 0; b < 10; ++b) {
++                    left  += s_bin_l[b] * mixbins[b][i];
++                    right += s_bin_r[b] * mixbins[b][i];
++                }
++            } else if (mode == MIXDOWN_PARITY) {
+                 left = 0.0f;
+                 right = 0.0f;
+                 for (int b = 0; b < NUM_MIXBINS; ++b) {
 diff --git a/src/apu/apu_mmio_hook.c b/src/apu/apu_mmio_hook.c
 index aecce6a..ee56da7 100644
 --- a/src/apu/apu_mmio_hook.c
