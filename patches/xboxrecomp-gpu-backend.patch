@@ -232,7 +232,7 @@ index aecce6a..ee56da7 100644
          if (n++ < 400) {
              /* The value as well as the offset: finding which register carries
 diff --git a/src/apu/apu_vp.c b/src/apu/apu_vp.c
-index 94e57da..2bb3b9f 100644
+index 94e57da..bef9ab1 100644
 --- a/src/apu/apu_vp.c
 +++ b/src/apu/apu_vp.c
 @@ -287,6 +287,27 @@ static void fe_method(MCPXAPUState *d, uint32_t method, uint32_t argument)
@@ -263,6 +263,133 @@ index 94e57da..2bb3b9f 100644
          if (!locked) voice_lock(d, (uint16_t)selected_handle, false);
          break;
      }
+@@ -1409,6 +1430,52 @@ done:
+  * Voice processing (main per-voice function)
+  * ============================================================ */
+ 
++/* RECOMP_APU_BIN_STATS=1: once every 10 s of audio, an [APU-3D] line for
++ * each active 3D voice: its HRTF handle and the entry's ITD and tap sums, its
++ * eight bins and volumes, and the left and right RMS of what it is about to
++ * mix. A probe for #5's question whether 3D voices are panned. */
++static int s_3d_probe_frame;
++
++static void vp_3d_probe(MCPXAPUState *d, uint16_t v, const int bin[8],
++                        const uint16_t vol[8], float samples[][2],
++                        unsigned channels, unsigned output_channels)
++{
++    uint16_t h = (uint16_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_HRTF_TARGET,
++                                          NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE);
++    double el = 0, er = 0;
++    float sl = 0, sr = 0, itd = 0;
++    for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
++        float a = samples[i][0];
++        float b = samples[i][output_channels > 1 ? 1 : 0];
++        el += (double)a * a;
++        er += (double)b * b;
++    }
++    if (h != HRTF_NULL_HANDLE && h < HRTF_ENTRY_COUNT) {
++        for (int k = 0; k < HRTF_NUM_TAPS; k++) {
++            sl += fabsf(d->vp.hrtf.entries[h].hrir[0][k]);
++            sr += fabsf(d->vp.hrtf.entries[h].hrir[1][k]);
++        }
++        itd = d->vp.hrtf.entries[h].itd;
++    }
++    fprintf(stderr, "[APU-%s] v=%u ch=%u out=%u vbin=%08X fmt=%08X hrtf=%04X"
++            " itd=%.2f taps=%.2f/%.2f cur_itd=%.2f bins=%d,%d,%d,%d,%d,%d,%d,%d"
++            " vol=%03X,%03X,%03X,%03X,%03X,%03X,%03X,%03X"
++            " hr=%u sub=%u,%u,%u,%u rmsL=%.1f rmsR=%.1f\n",
++            v < MCPX_HW_MAX_3D_VOICES ? "3D" : "2D",
++            (unsigned)v, channels, output_channels,
++            voice_get_mask(d, v, NV_PAVS_VOICE_CFG_VBIN, 0xFFFFFFFF),
++            voice_get_mask(d, v, NV_PAVS_VOICE_CFG_FMT, 0xFFFFFFFF),
++            (unsigned)h, itd, sl, sr,
++            d->vp.filters[v].hrtf.itd_cur,
++            bin[0], bin[1], bin[2], bin[3], bin[4], bin[5], bin[6], bin[7],
++            vol[0], vol[1], vol[2], vol[3], vol[4], vol[5], vol[6], vol[7],
++            (unsigned)d->vp.hrtf_headroom,
++            d->vp.hrtf_submix[0], d->vp.hrtf_submix[1],
++            d->vp.hrtf_submix[2], d->vp.hrtf_submix[3],
++            el > 0 ? 10 * log10(el / NUM_SAMPLES_PER_FRAME) : -999.0,
++            er > 0 ? 10 * log10(er / NUM_SAMPLES_PER_FRAME) : -999.0);
++}
++
+ static void voice_process(MCPXAPUState *d,
+                           float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME],
+                           float sample_buf[NUM_SAMPLES_PER_FRAME][2],
+@@ -1573,6 +1640,7 @@ static void voice_process(MCPXAPUState *d,
+     /* HRTF processing for 3D voices. RECOMP_APU_HRTF=0 turns it off: it is
+      * on by default (xemu's), and so far checked on one title. */
+     static int hrtf_on = -1;
++    float pre_hrtf[NUM_SAMPLES_PER_FRAME];
+     if (hrtf_on < 0) {
+         const char *e = getenv("RECOMP_APU_HRTF");
+         hrtf_on = !(e && e[0] == '0');
+@@ -1582,10 +1650,31 @@ static void voice_process(MCPXAPUState *d,
+             (uint16_t)voice_get_mask(d, v, NV_PAVS_VOICE_CFG_HRTF_TARGET,
+                                      NV_PAVS_VOICE_CFG_HRTF_TARGET_HANDLE);
+         if (hrtf_handle != HRTF_NULL_HANDLE) {
++            for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
++                pre_hrtf[i] = samples[i][0];
+             hrtf_filter_process(&d->vp.filters[v].hrtf, samples, samples);
+             output_channels = 2;
+         }
+     }
++    if (s_3d_probe_frame)
++        vp_3d_probe(d, v, bin, vol, samples, channels, output_channels);
++
++    /* An HRTF voice's first four slots are its four HRTF submixes, which
++     * DirectSound sets to bins 6,8,7,9: XTLK front-left, back-left,
++     * front-right, back-right, with front/back balance in the slot volumes
++     * (UC2: full, mute, full, mute). So slots 0 and 1 take the filter's left
++     * output and slots 2 and 3 its right. Taking b % 2 sent the left ear to
++     * both front bins and the right ear only to the muted back pair: every 3D
++     * sound came out equal in both channels (#5). The other four slots (the
++     * reverb send among them) take the voice before the filter, not one ear
++     * of it. RECOMP_APU_HRTF_PAIRING=0 restores b % 2 for all eight. */
++    static int hrtf_pairs = -1;
++    if (hrtf_pairs < 0) {
++        const char *e = getenv("RECOMP_APU_HRTF_PAIRING");
++        hrtf_pairs = !(e && e[0] == '0');
++    }
++    int slot_pairs = v < MCPX_HW_MAX_3D_VOICES && output_channels == 2 &&
++                     hrtf_pairs;
+ 
+     /* Mix into bins */
+     for (int b = 0; b < 8; b++) {
+@@ -1606,9 +1695,14 @@ static void voice_process(MCPXAPUState *d,
+         float g0 = f->gain_valid ? f->gain_prev[b] : g;
+         float step = (g - g0) / NUM_SAMPLES_PER_FRAME;
+         f->gain_prev[b] = g;
+-        for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++) {
+-            mixbins[bin[b]][i] +=
+-                (g0 + step * (i + 1)) * samples[i][b % output_channels];
++        if (slot_pairs && b >= 4) {
++            for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
++                mixbins[bin[b]][i] += (g0 + step * (i + 1)) * pre_hrtf[i];
++        } else {
++            int ch = (slot_pairs && b < 4) ? (b >> 1)
++                                           : (int)(b % output_channels);
++            for (int i = 0; i < NUM_SAMPLES_PER_FRAME; i++)
++                mixbins[bin[b]][i] += (g0 + step * (i + 1)) * samples[i][ch];
+         }
+     }
+     d->vp.filters[v].gain_valid = true;
+@@ -1671,6 +1765,15 @@ static void vp_trace_positions(MCPXAPUState *d)
+ void mcpx_apu_vp_frame(MCPXAPUState *d,
+                         float mixbins[NUM_MIXBINS][NUM_SAMPLES_PER_FRAME])
+ {
++    {
++        static int probe = -1;
++        static unsigned frames;
++        if (probe < 0) {
++            const char *e = getenv("RECOMP_APU_BIN_STATS");
++            probe = e && *e && atoi(e) != 0;
++        }
++        s_3d_probe_frame = probe && ++frames % 15000 == 0;
++    }
+     memset(d->vp.sample_buf, 0, sizeof(d->vp.sample_buf));
+ 
+     for (int list = 0; list < 3; list++) {
 diff --git a/src/input/xinput_device.c b/src/input/xinput_device.c
 index 5175387..449afd5 100644
 --- a/src/input/xinput_device.c
