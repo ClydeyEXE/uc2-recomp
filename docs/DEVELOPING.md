@@ -234,3 +234,14 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   toolkit's function bodies.
 - Assets are cooked for Xbox and read by the game itself through the runtime's file layer.
 - Vulkan was considered and set aside: D3D11 already draws on the GPU, and the remaining limits are on the CPU.
+
+## Making a release
+CI cannot build the game, so release zips are made on a machine that has built it:
+1. Write `docs/release-notes/<version>.md`, commit, tag the commit (`git tag v1.2.0`) and push both.
+2. Build at the tag (`tools/build.cmd`), so the exe reports that version.
+3. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
+   `.sha256`. It holds the exe, README, LICENSE, `NOTICES.txt`, the toolkit's licences, and `recomplauncher.json`
+   once that exists. Before zipping, `tools/check_release.py` refuses any file holding a certificate key from your
+   `assets/default.xbe`, any copy of a file from `assets/`, and any binary but the exe; it needs `assets/` as setup
+   left it.
+4. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.
