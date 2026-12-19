@@ -38,6 +38,8 @@
 #include <string.h>
 #include <math.h>
 
+#include "data_dir.h"
+
 /* xboxrecomp runtime headers */
 #include <xbox/xboxrecomp.h>
 
@@ -389,6 +391,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     printf("=== Unreal Championship 2 - Static Recompilation ===\n");
     /* First in the log, so a bug report says which build it came from. */
     fprintf(stderr, "uc2-recomp %s\n", UCC2_VERSION);
+    /* The data folder before anything reads from it: its first use copies the
+     * old shared folder's data across (data_dir.c). */
+    ucc2_data_dir();
     printf("Loading XBE...\n");
 
     /* Install VEH handler (first handler in chain) */
@@ -459,7 +464,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Step 4: Set game directory for file I/O path translation */
     {
         extern void xbox_path_init(const char *game_dir, const char *save_dir);
-        xbox_path_init(YOUR_GAME_DIR, NULL);
+        xbox_path_init(YOUR_GAME_DIR, ucc2_data_dir_utf8());
     }
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */

@@ -55,7 +55,14 @@ or removing a hand-written function in `src/recomp_manual.c`.
 rasteriser, `-Limit60` for flip pacing, `-Scale N` and `-Fps N` for this run only, and `-DrawLog` (see
 `docs/DEVELOPING.md`). For one run, `RECOMP_RES_SCALE`, `RECOMP_RES_HEIGHT=<lines>`, `RECOMP_WIDESCREEN=1`,
 `RECOMP_WIDE_VIEW=1` (with it, 16:9 widescreen), `RECOMP_FPS_LIMIT`, `RECOMP_FPS_CEILING`, `RECOMP_PRESENT_VSYNC`,
-`RECOMP_PRESENT_FILTER=point`, `RECOMP_ANISOTROPY=<1-16>` and `RECOMP_SKIP_BOOT_WAITS=1` override the settings panel's file, `%LOCALAPPDATA%\xboxrecomp\ucc2_video.ini`.
+`RECOMP_PRESENT_FILTER=point`, `RECOMP_ANISOTROPY=<1-16>` and `RECOMP_SKIP_BOOT_WAITS=1` override the settings panel's file, `%LOCALAPPDATA%\uc2-recomp\ucc2_video.ini`.
+
+Everything the game keeps is in `%LOCALAPPDATA%\uc2-recomp` (`src/data_dir.c`): saves (`UDATA`, `TDATA`), the
+partition images and caches the runtime makes, the settings file, and the shader caches (`vsh`, `psh`). The folder
+follows `LOCALAPPDATA`, so a run with it set elsewhere starts from a clean profile. Builds before 0.5 used the shared
+`%LOCALAPPDATA%\xboxrecomp`; when the new folder is missing, the first start copies this title's `UDATA\4d570021`,
+`TDATA\4d570021`, `ucc2_video.ini`, `vsh` and `psh` from there (the log's `[DATA]` lines list them) and changes
+nothing in it. `RECOMP_SAVE_DIR=<dir>` still moves just `UDATA`, `TDATA` and `TitleCache` for one run.
 
 With vsync off the swap chain may tear (`DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING`, where Windows supports it), so a window
 is not held to the display's refresh rate and a VRR display follows the game. The log's `presenting to the window` line

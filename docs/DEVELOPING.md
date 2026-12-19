@@ -185,7 +185,7 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   dot mapping, alpha test, cube stages) as literals, so the compiler folds the tests and keeps the combiner
   registers in registers. Colours, factors, the alpha reference and texture scales stay constants. They compile
   on the vertex programs' thread (a draw uses the general shader until its setup's is ready) and are kept in
-  `%LOCALAPPDATA%\xboxrecomp\psh`; a match through the menus makes about 55 setups, about 20 ms each to compile (at most about 40).
+  `%LOCALAPPDATA%\uc2-recomp\psh`; a match through the menus makes about 55 setups, about 20 ms each to compile (at most about 40).
   `[PSH]` reports setups and draws by shader every 10 s while either changes. `RECOMP_GPU_PS_SPECIAL=0` keeps the
   general shader, `RECOMP_GPU_PS_FLIP=<ms>` alternates the two (general while the count of periods is odd) for
   comparing frames, `RECOMP_GPU_PS_DUMP=1` writes each setup's HLSL to the working directory (move it under
@@ -195,7 +195,7 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
   that transforms, clips and culls.
   Fixed-function and screen-space batches, and programs that write constants, stay on the CPU. Shaders compile on
   a thread of their own (a program's batches stay on the CPU until its shader is ready) and are kept in
-  `%LOCALAPPDATA%\xboxrecomp\vsh`, named by a hash of their source; `RECOMP_GPU_VSH_CACHE=0` keeps none and
+  `%LOCALAPPDATA%\uc2-recomp\vsh`, named by a hash of their source; `RECOMP_GPU_VSH_CACHE=0` keeps none and
   `RECOMP_GPU_VSH_SYNC=1` compiles on the walker. With `RECOMP_GPU_STATS=1` it logs GPU draws, batches left on the
   CPU while compiling, and shaders compiled or loaded.
   `RECOMP_GPU_VSH_FLIP=<ms>` alternates the GPU and CPU paths on the `GetTickCount64` clock (GPU while the count of
@@ -223,7 +223,7 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 - Generated functions are `void sub_XXXXXXXX(void)` in `src/recomp/gen/recomp_*.c`.
 - `faulthandler.dump_traceback_later` crashed the Python pipeline with an access violation, so do not sample the
   disassembler that way. Native crash logs repeat, so read the first `[CRASH]`, not the last.
-- The runtime writes saves to `%LOCALAPPDATA%\xboxrecomp`, and `xbox_kernel.log` to the repo root (ignored).
+- The runtime writes saves to `%LOCALAPPDATA%\uc2-recomp`, and `xbox_kernel.log` to the repo root (ignored).
 - `third_party/xboxrecomp/docs/technical/xemu-debugging.md` describes comparing guest state with a working run in
   xemu. Keep xemu's files, BIOS and disc images out of this repo.
 

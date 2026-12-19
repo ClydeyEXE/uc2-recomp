@@ -65,8 +65,9 @@ Open it with **F1**, or **Back + Start** on a controller. The game pauses its in
 | Boot waits | Keep, or skip the 9 seconds the startup screens hold for (from the next start) |
 
 **Up / Down** picks a setting, **Left / Right** (or A, Enter) changes it, and **F1**, **Esc** or **B** closes the menu.
-Settings are saved, along with your game saves, in `%LOCALAPPDATA%\xboxrecomp`. The menu's bottom line shows which
-version you're running.
+Settings are saved, along with your game saves, in `%LOCALAPPDATA%\uc2-recomp`. The menu's bottom line shows which
+version you're running. Older versions used `%LOCALAPPDATA%\xboxrecomp`, a folder other games built on xboxrecomp share;
+the first start of a newer version copies this game's saves and settings from there, and leaves that folder as it was.
 
 If the game hitches for about a quarter of a second every 9 seconds or so, check for RivaTuner Statistics Server: its
 overlay hook stalls the game even with its frame limit off. Set the game's detection level to None in RivaTuner, or

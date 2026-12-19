@@ -28,6 +28,8 @@
 #include <math.h>
 #include <ctype.h>
 
+#include "data_dir.h"
+
 typedef void (*recomp_func_t)(void);
 
 /* ── ICALL trace ring buffer ───────────────────────────────── */
@@ -422,7 +424,7 @@ void sub_002043A0(void)
  * The title's Sleep(ms), wrapping the generated body. Boot (sub_00019BB0) holds
  * its first screens for a fixed time: it sleeps out the rest of a minimum after
  * its set-up, then sleeps 4900 ms more, about 9 s of every boot with nothing to
- * do. With skip_boot_waits=1 under [game] in %LOCALAPPDATA%\xboxrecomp\ucc2_video.ini
+ * do. With skip_boot_waits=1 under [game] in %LOCALAPPDATA%\uc2-recomp\ucc2_video.ini
  * (the settings panel's "Skip boot waits"), or RECOMP_SKIP_BOOT_WAITS=1, those two
  * sleeps are 0 ms. Every other caller sleeps as before.
  */
@@ -435,14 +437,11 @@ static int skip_boot_waits(void)
 {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("RECOMP_SKIP_BOOT_WAITS"), *base = getenv("LOCALAPPDATA");
+        const char *e = getenv("RECOMP_SKIP_BOOT_WAITS");
         char ini[MAX_PATH];
         on = 0;
-        if (base) {
-            _snprintf(ini, sizeof ini, "%s\\xboxrecomp\\ucc2_video.ini", base);
-            ini[sizeof ini - 1] = 0;
+        if (ucc2_data_path(ini, sizeof ini, "ucc2_video.ini"))
             on = GetPrivateProfileIntA("game", "skip_boot_waits", 0, ini) != 0;
-        }
         if (e && *e)
             on = *e != '0';
         if (on)

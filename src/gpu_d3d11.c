@@ -33,6 +33,7 @@
 
 #include "kernel/nv2a_backend.h"
 #include "d3d/d3d8_swizzle.h"
+#include "data_dir.h"
 #include "version.h"            /* written by tools/version.cmake as the game builds */
 
 /* Device-context calls, counted for RECOMP_GPU_TIMING's [GPUCALLS] line: the
@@ -1863,7 +1864,7 @@ static int prog_up(void)
  *
  * Compiles run on a thread of their own, below normal priority; until a
  * program's shader is ready its batches take the CPU path, so a new program
- * costs no stall. Compiled shaders are kept in %LOCALAPPDATA%\xboxrecomp\vsh,
+ * costs no stall. Compiled shaders are kept in %LOCALAPPDATA%\uc2-recomp\vsh,
  * named by a hash of their whole source (so a change to the generator makes new
  * names), and a later run loads them at once. RECOMP_GPU_VSH_CACHE=0 keeps no
  * files; RECOMP_GPU_VSH_SYNC=1 compiles on the walker, for tests that must see
@@ -2111,7 +2112,6 @@ static DWORD WINAPI prog_compiler(LPVOID unused)
 static void prog_cache_init(void)
 {
     const char *sync = getenv("RECOMP_GPU_VSH_SYNC"), *cache = getenv("RECOMP_GPU_VSH_CACHE");
-    const char *base = getenv("LOCALAPPDATA");
 
     InitializeCriticalSection(&s_job_lock);
     s_job_mode = !(sync && sync[0] == '1');
@@ -2126,15 +2126,12 @@ static void prog_cache_init(void)
             s_job_mode = 0;
         }
     }
-    if (!(cache && cache[0] == '0') && base && base[0]) {
-        char dir[MAX_PATH];
-        snprintf(dir, sizeof dir, "%s\\xboxrecomp", base);
-        CreateDirectoryA(dir, NULL);
-        snprintf(s_vsh_dir, sizeof s_vsh_dir, "%s\\xboxrecomp\\vsh", base);
-        if (!CreateDirectoryA(s_vsh_dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+    if (!(cache && cache[0] == '0')) {
+        if (ucc2_data_path(s_vsh_dir, sizeof s_vsh_dir, "vsh") &&
+            !CreateDirectoryA(s_vsh_dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
             s_vsh_dir[0] = 0;
-        snprintf(s_psh_dir, sizeof s_psh_dir, "%s\\xboxrecomp\\psh", base);
-        if (!CreateDirectoryA(s_psh_dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        if (ucc2_data_path(s_psh_dir, sizeof s_psh_dir, "psh") &&
+            !CreateDirectoryA(s_psh_dir, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
             s_psh_dir[0] = 0;
     }
 }
@@ -2256,7 +2253,7 @@ static ID3D11VertexShader *prog_shader(const Nv2aProgramDraw *pd)
  * texture scales stay in the constant buffer. It is the same arithmetic, so the
  * pixels are the general shader's.
  *
- * Compiled on the vertex programs' thread, kept in %LOCALAPPDATA%\xboxrecomp\psh
+ * Compiled on the vertex programs' thread, kept in %LOCALAPPDATA%\uc2-recomp\psh
  * named by a hash of the source, and drawn with the general shader until ready.
  * RECOMP_GPU_PS_SPECIAL=0 keeps the general shader for every draw;
  * RECOMP_GPU_PS_FLIP=<ms> alternates the two on the GetTickCount64 clock (the
@@ -3365,7 +3362,7 @@ static int                     s_tearing;
 
 /* ---- Settings ------------------------------------------------------------------ */
 /* What the owner can change while playing, in the panel F1 opens (or Back+Start on
- * the pad). They are kept in %LOCALAPPDATA%\xboxrecomp\ucc2_video.ini, and these
+ * the pad). They are kept in %LOCALAPPDATA%\uc2-recomp\ucc2_video.ini, and these
  * override the file for one run: RECOMP_RES_SCALE=1..4 or RECOMP_RES_HEIGHT=<lines>,
  * RECOMP_WIDESCREEN=0/1, RECOMP_WIDE_VIEW=0/1, RECOMP_FPS_LIMIT=<fps> (0 off), RECOMP_PRESENT_VSYNC=0/1,
  * RECOMP_PRESENT_FILTER=point/linear, RECOMP_ANISOTROPY=<1, 2, 4, 8 or 16>. */
@@ -3516,14 +3513,8 @@ static int env_int(const char *name, int *out)
 
 static void settings_load(void)
 {
-    const char *base = getenv("LOCALAPPDATA"), *f;
-    if (base) {
-        char dir[MAX_PATH];
-        _snprintf(dir, sizeof dir, "%s\\xboxrecomp", base);
-        dir[sizeof dir - 1] = 0;
-        CreateDirectoryA(dir, NULL);
-        _snprintf(s_ini, sizeof s_ini, "%s\\ucc2_video.ini", dir);
-        s_ini[sizeof s_ini - 1] = 0;
+    const char *f;
+    if (ucc2_data_path(s_ini, sizeof s_ini, "ucc2_video.ini")) {
         /* Older files have only a whole scale. */
         s_cfg.height = (int)GetPrivateProfileIntA("video", "height",
                                                   480 * (int)GetPrivateProfileIntA("video", "scale", 1, s_ini), s_ini);

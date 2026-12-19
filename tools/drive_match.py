@@ -216,7 +216,7 @@ def video_setting(env, var, key, default):
     if not v:
         ini = configparser.ConfigParser()
         try:
-            ini.read(os.path.join(env.get("LOCALAPPDATA", ""), "xboxrecomp", "ucc2_video.ini"))
+            ini.read(os.path.join(env.get("LOCALAPPDATA", ""), "uc2-recomp", "ucc2_video.ini"))
             v = ini.get("video", key, fallback=str(default))
         except configparser.Error:
             v = str(default)
