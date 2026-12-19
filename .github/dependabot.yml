@@ -1,0 +1,8 @@
+# Keeps the pinned GitHub Actions versions current with a pull request to review. Actions only: the Python tools need
+# no packages, and the toolkit is pinned by hand (see tools/setup.ps1).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
