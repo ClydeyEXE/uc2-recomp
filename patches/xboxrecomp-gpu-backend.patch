@@ -19,10 +19,46 @@ index 7e96f14..ebb4642 100644
      apu_xaudio2.c
      apu_sdl2.c
 diff --git a/src/apu/apu_core.c b/src/apu/apu_core.c
-index a6a3657..8576a95 100644
+index a6a3657..fb5aff6 100644
 --- a/src/apu/apu_core.c
 +++ b/src/apu/apu_core.c
-@@ -1166,9 +1166,41 @@ static void apu_irq_stats_line(void)
+@@ -126,6 +126,16 @@ uint8_t *mcpx_apu_phys(uint64_t addr)
+         return g_apu_ram_ptr + 0x80000000u + a;
+     if (a >= g_xbox_image_lo && a < g_xbox_image_hi)
+         return g_apu_ram_ptr + a;
++    /* A heap page the title named that is no longer in a live named block,
++     * and that no live window page claims, is still RAM. Unreal Championship
++     * 2 streams its Stinger loop from a buffer it has already freed:
++     * DirectSound names the page on every packet, but the byte check above
++     * trusts only live blocks, so the stream fell through to the dead window
++     * below and played zeros. The sound cut out after its first loop, and a
++     * later shot was silent from the start. On the Xbox that address is
++     * RAM. */
++    if (xbox_PhysRamNameMap()[a >> 12])
++        return g_apu_ram_ptr + a;
+     if (a < xbox_ContiguousAllocatedBytes())
+         return g_apu_ram_ptr + 0x80000000u + a;
+     return g_apu_ram_ptr + (a & 0x03FFFFFFu);
+@@ -134,7 +144,8 @@ uint8_t *mcpx_apu_phys(uint64_t addr)
+ /* Which of the cases above resolved an address, for the RECOMP_APU_TRACE
+  * per-voice line and the doorbell line: "named" (a heap page
+  * MmGetPhysicalAddress named), "win" (a page the contiguous allocator handed
+- * out), "img" (inside the XBE image), "hiwin" (below the arena's high-water
++ * out), "img" (inside the XBE image), "pgname" (a page MmGetPhysicalAddress
++ * named whose block has since been freed), "hiwin" (below the arena's high-water
+  * mark but not a live page), "ram" (plain RAM: below 64 MB, or above it
+  * where the host mapped RAM) or "wrap" (above the mapping, folded into the
+  * low 64 MB). A voice reading noise from "wrap" or "hiwin" is the address
+@@ -150,6 +161,8 @@ const char *mcpx_apu_phys_class(uint64_t addr)
+         return "win";
+     if (a >= g_xbox_image_lo && a < g_xbox_image_hi)
+         return "img";
++    if (xbox_PhysRamNameMap()[a >> 12])
++        return "pgname";
+     if (a < xbox_ContiguousAllocatedBytes())
+         return "hiwin";
+     return "ram";
+@@ -1166,9 +1179,41 @@ static void apu_irq_stats_line(void)
      s_irq_next_ns = now + 5000000000ull;
  }
  
@@ -64,7 +100,7 @@ index a6a3657..8576a95 100644
      qemu_mutex_lock(&d->lock);
  
      while (!qatomic_read(&d->exiting)) {
-@@ -1275,9 +1307,20 @@ static void *mcpx_apu_frame_thread(void *arg)
+@@ -1275,9 +1320,20 @@ static void *mcpx_apu_frame_thread(void *arg)
           * it (voice_lock). A critical section is not fair, so the title's
           * thread starved there indefinitely: Burnout 3 froze on its vehicle
           * select, blocked in voice_lock at raised IRQL, which in turn held
@@ -87,7 +123,7 @@ index a6a3657..8576a95 100644
          qemu_mutex_lock(&d->lock);
          if (fe_trapped &&
              (qatomic_read(&d->regs[NV_PAPU_FECTL]) &
-@@ -1426,7 +1469,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
+@@ -1426,7 +1482,7 @@ void mcpx_apu_shutdown(MCPXAPUState *d)
  
      fprintf(stderr, "[APU] Shutting down MCPX APU...\n");
  
@@ -96,7 +132,7 @@ index a6a3657..8576a95 100644
      mcpx_apu_wait_for_idle(d);
      qatomic_set(&d->exiting, true);
      qemu_cond_signal(&d->cond);
-@@ -1537,7 +1580,7 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
+@@ -1537,7 +1593,7 @@ void mcpx_apu_play_test_tone(MCPXAPUState *d)
      g_test_tone.active = true;
  
      /* Make sure waveOut is running - enable SECTL and resume APU thread */
@@ -105,7 +141,7 @@ index a6a3657..8576a95 100644
      d->regs[NV_PAPU_SECTL] = NV_PAPU_SECTL_XCNTMODE & ~NV_PAPU_SECTL_XCNTMODE_OFF;
      d->regs[NV_PAPU_FECTL] = NV_PAPU_FECTL_FEMETHMODE_FREE_RUNNING;
      /* Initialize empty voice lists so VP frame doesn't crash */
-@@ -1656,7 +1699,7 @@ void apu_mixer_play(int slot, int looping)
+@@ -1656,7 +1712,7 @@ void apu_mixer_play(int slot, int looping)
      /* The frame thread takes the APU lock before the mixer lock. */
      extern MCPXAPUState *g_state;
      if (g_state) {

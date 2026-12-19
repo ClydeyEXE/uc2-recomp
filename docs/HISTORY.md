@@ -150,3 +150,11 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     dry level on the right and 22 dB above the left (#5). The reverb's input is now high-passed at 120 Hz; the hum
     comes out level and the right channel drops 6.7 dB, while the decay and level above 200 Hz are unchanged. Before
     the reverb, the send went dry into the left channel and that spot was louder still, on the left.
+25. **The Stinger's firing sound cut out, or never played.** Holding the trigger, the sound stopped after about 2.4 s
+    while the voice kept running, and a bot's shot could be silent from the start (#5). The game streams that loop
+    (`A_Weapon.xwb` entry 165, 16-bit PCM) through a 512-byte head and two 22 KB buffers, from a heap block it has
+    already freed. DirectSound names the page with `MmGetPhysicalAddress` on every packet, but the APU's byte check
+    trusts only live named blocks, so the address fell through to the contiguous window's high-water case and the
+    voice read the empty window: in scripted 3-5 bot matches 5-49 packets in a run were all zeros, every one resolved
+    as `hiwin` with the data sitting in RAM. A page the title named as RAM that no live window page claims now
+    resolves to RAM; the same matches play every stream packet with data.
