@@ -3,6 +3,7 @@
     python -I tools/drive_match.py [--secs 120] [--timeout 600] [--map CTF-Aqueduct] [--name run1]
                                    [--env "K=V;K=V"] [--no-window] [--dumps] [--keep-frames]
                                    [--boot-waits] [--direct [--bots N] [--seed S]]
+                                   [--exe <other build>] [--game <folder or .iso>]
 
 Starts build/game/ucc2_recomp.exe with run_match.ps1's settings, but with no
 RECOMP_FLIP_PACING and with RECOMP_SKIP_BOOT_WAITS=1 unless --boot-waits. Follows
@@ -405,7 +406,8 @@ class Driver:
         env["RECOMP_PAD_LIVE"] = self.pad_path
         open(self.pad_path, "w").close()
         exe = getattr(self.args, "exe", None) or EXE      # tools/ab.py can run another build
-        self.proc = subprocess.Popen([exe], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+        cmd = [exe] + (["--game", self.args.game] if getattr(self.args, "game", None) else [])
+        self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.t0 = time.time()
         self.frames = Frames(self.run, self.proc.pid, dump, self.args.keep_frames,
@@ -757,6 +759,8 @@ def main():
     ap.add_argument("--direct", action="store_true", help="boot straight into the match, no menus")
     ap.add_argument("--bots", type=int, default=0, help="--direct: bots in the match")
     ap.add_argument("--seed", type=int, default=BENCH_SEED, help="--direct: spawn seed, 0 for a random spawn")
+    ap.add_argument("--exe", default=None, help="another build of the game, such as an unzipped release")
+    ap.add_argument("--game", default=None, help="the game's folder or .iso, passed as --game (default: assets/)")
     ap.add_argument("--min-fps", type=float, default=None, help="passed to check_run as min_match_fps")
     ap.add_argument("-v", "--verbose", action="store_true", help="print the route as it goes")
     args = ap.parse_args()

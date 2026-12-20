@@ -15,6 +15,10 @@ project(ucc2_recomp C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# The C runtime linked in (/MT), for the toolkit's libraries too, so the released exe runs on a PC with no
+# Visual C++ redistributable installed (#35).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
 # Common definitions
 add_compile_definitions(
     WIN32_LEAN_AND_MEAN
@@ -54,6 +58,7 @@ set(GAME_SOURCES
     src/recomp_manual.c
     src/gpu_d3d11.c
     src/data_dir.c
+    src/game_disc.c
     # Add game-specific sources here, e.g.:
     # src/asset_loader.c
     # src/custom_renderer.c
@@ -77,6 +82,14 @@ add_custom_target(version_header
     BYPRODUCTS ${CMAKE_BINARY_DIR}/version/version.h)
 add_dependencies(${PROJECT_NAME} version_header)
 
+# The section digests of the default.xbe the code was generated from, which src/game_disc.c checks the player's
+# copy against (tools/xbe_digests.cmake). Cheap enough to redo on every build, like the version.
+add_custom_target(xbe_digests
+    COMMAND ${CMAKE_COMMAND} -DXBE=${CMAKE_CURRENT_SOURCE_DIR}/assets/default.xbe
+            -DOUT=${CMAKE_BINARY_DIR}/version/xbe_digests.h -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/xbe_digests.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/version/xbe_digests.h)
+add_dependencies(${PROJECT_NAME} xbe_digests)
+
 # Link against the xboxrecomp umbrella target (all 6 runtime libraries)
 target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 
@@ -97,6 +110,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     dxguid
     $<IF:$<BOOL:${MINGW}>,xinput1_4,xinput>   # see src/input/CMakeLists.txt
     winmm
+    comdlg32    # the first start's file picker (src/game_disc.c)
+    bcrypt      # SHA-1 for the disc check
     # Lets the fault handler resolve the host RIP back to the generated
     # function's symbol, i.e. to the guest function that faulted.
     dbghelp

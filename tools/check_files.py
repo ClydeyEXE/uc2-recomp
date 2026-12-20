@@ -35,8 +35,11 @@ def cert_keys():
     off = cert - base
     keys = [data[off + 176:off + 192], data[off + 192:off + 208]]
     # Alternate signature keys: 0xD0 is the documented place, and the toolkit's xbe_parser reads them at 0x1AC.
+    # Only windows inside the certificate (its size is its first field): past it are the section headers, whose
+    # digests the exe carries on purpose (tools/xbe_digests.cmake).
+    size = struct.unpack_from("<I", data, off)[0]
     for alt in (0xD0, 0x1AC):
-        keys += [data[off + alt + 16 * i:off + alt + 16 * (i + 1)] for i in range(16)]
+        keys += [data[off + alt + 16 * i:off + alt + 16 * (i + 1)] for i in range(16) if alt + 16 * (i + 1) <= size]
     found = []
     for k in keys:
         if len(k) == 16 and any(k):
