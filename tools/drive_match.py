@@ -211,17 +211,34 @@ def grab_window(h, aspect=4 / 3):
     return Image.fromarray(a[y0:y0 + ph, x0:x0 + pw].copy())
 
 
-def video_setting(env, var, key, default):
+def settings_file(env, exe):
+    """The settings panel's file, found as the game's data folder is
+    (src/data_dir.c): RECOMPLAUNCHER_DATA, then the data folder beside the exe
+    when portable.txt is there, then %LOCALAPPDATA%\\uc2-recomp."""
+    name = "ucc2_video.ini"
+    base = env.get("LOCALAPPDATA", "")
+    local = os.path.join(base, "uc2-recomp")
+    # Before its first start the game has not yet copied the file across from
+    # the folder it used before: uc2-recomp, or the one it shared with other
+    # xboxrecomp games (#39).
+    before = local if os.path.isdir(local) else os.path.join(base, "xboxrecomp")
+    own = env.get("RECOMPLAUNCHER_DATA", "")
+    if not own:
+        exe_dir = os.path.dirname(os.path.abspath(exe))
+        if os.path.isfile(os.path.join(exe_dir, "portable.txt")):
+            own = os.path.join(exe_dir, "data")
+    if own:
+        return os.path.join(own if os.path.isfile(os.path.join(own, name)) else before, name)
+    return os.path.join(local if os.path.isdir(local) else before, name)
+
+
+def video_setting(env, exe, var, key, default):
     """A setting from its RECOMP_ variable, else the settings panel's file."""
     v = env.get(var, "")
     if not v:
         ini = configparser.ConfigParser()
         try:
-            # Before its first start the game has not yet copied the file across
-            # from the folder it shared with other xboxrecomp games (#39).
-            base = env.get("LOCALAPPDATA", "")
-            folder = "uc2-recomp" if os.path.isdir(os.path.join(base, "uc2-recomp")) else "xboxrecomp"
-            ini.read(os.path.join(base, folder, "ucc2_video.ini"))
+            ini.read(settings_file(env, exe))
             v = ini.get("video", key, fallback=str(default))
         except configparser.Error:
             v = str(default)
@@ -231,13 +248,13 @@ def video_setting(env, var, key, default):
         return bool(default)
 
 
-def picture_shape(env):
+def picture_shape(env, exe):
     """(the shown picture's aspect, the share of its width the menus fill, in the
     middle). 16:9 widescreen keeps menus at their shape in the middle 3/4, and
     spreads the match HUD by thirds (see Frames.grab)."""
-    if not video_setting(env, "RECOMP_WIDESCREEN", "widescreen", 0):
+    if not video_setting(env, exe, "RECOMP_WIDESCREEN", "widescreen", 0):
         return 4 / 3, 1.0
-    return 16 / 9, 0.75 if video_setting(env, "RECOMP_WIDE_VIEW", "wide_view", 0) else 1.0
+    return 16 / 9, 0.75 if video_setting(env, exe, "RECOMP_WIDE_VIEW", "wide_view", 0) else 1.0
 
 
 class Frames:
@@ -411,7 +428,7 @@ class Driver:
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.t0 = time.time()
         self.frames = Frames(self.run, self.proc.pid, dump, self.args.keep_frames,
-                             picture_shape(env))
+                             picture_shape(env, exe))
         self.note("pid %d, frames from %s" % (self.proc.pid, "dumps" if dump else "the window"))
 
     def poll(self):

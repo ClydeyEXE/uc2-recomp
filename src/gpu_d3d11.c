@@ -1864,7 +1864,7 @@ static int prog_up(void)
  *
  * Compiles run on a thread of their own, below normal priority; until a
  * program's shader is ready its batches take the CPU path, so a new program
- * costs no stall. Compiled shaders are kept in %LOCALAPPDATA%\uc2-recomp\vsh,
+ * costs no stall. Compiled shaders are kept in the data folder's vsh (data_dir.c),
  * named by a hash of their whole source (so a change to the generator makes new
  * names), and a later run loads them at once. RECOMP_GPU_VSH_CACHE=0 keeps no
  * files; RECOMP_GPU_VSH_SYNC=1 compiles on the walker, for tests that must see
@@ -2253,7 +2253,7 @@ static ID3D11VertexShader *prog_shader(const Nv2aProgramDraw *pd)
  * texture scales stay in the constant buffer. It is the same arithmetic, so the
  * pixels are the general shader's.
  *
- * Compiled on the vertex programs' thread, kept in %LOCALAPPDATA%\uc2-recomp\psh
+ * Compiled on the vertex programs' thread, kept in the data folder's psh
  * named by a hash of the source, and drawn with the general shader until ready.
  * RECOMP_GPU_PS_SPECIAL=0 keeps the general shader for every draw;
  * RECOMP_GPU_PS_FLIP=<ms> alternates the two on the GetTickCount64 clock (the
@@ -3362,7 +3362,7 @@ static int                     s_tearing;
 
 /* ---- Settings ------------------------------------------------------------------ */
 /* What the owner can change while playing, in the panel F1 opens (or Back+Start on
- * the pad). They are kept in %LOCALAPPDATA%\uc2-recomp\ucc2_video.ini, and these
+ * the pad). They are kept in ucc2_video.ini in the data folder (data_dir.c), and these
  * override the file for one run: RECOMP_RES_SCALE=1..4 or RECOMP_RES_HEIGHT=<lines>,
  * RECOMP_WIDESCREEN=0/1, RECOMP_WIDE_VIEW=0/1, RECOMP_FPS_LIMIT=<fps> (0 off), RECOMP_PRESENT_VSYNC=0/1,
  * RECOMP_PRESENT_FILTER=point/linear, RECOMP_ANISOTROPY=<1, 2, 4, 8 or 16>. */

@@ -55,11 +55,16 @@ or removing a hand-written function in `src/recomp_manual.c`.
 rasteriser, `-Limit60` for flip pacing, `-Scale N` and `-Fps N` for this run only, and `-DrawLog` (see
 `docs/DEVELOPING.md`). For one run, `RECOMP_RES_SCALE`, `RECOMP_RES_HEIGHT=<lines>`, `RECOMP_WIDESCREEN=1`,
 `RECOMP_WIDE_VIEW=1` (with it, 16:9 widescreen), `RECOMP_FPS_LIMIT`, `RECOMP_FPS_CEILING`, `RECOMP_PRESENT_VSYNC`,
-`RECOMP_PRESENT_FILTER=point`, `RECOMP_ANISOTROPY=<1-16>` and `RECOMP_SKIP_BOOT_WAITS=1` override the settings panel's file, `%LOCALAPPDATA%\uc2-recomp\ucc2_video.ini`.
+`RECOMP_PRESENT_FILTER=point`, `RECOMP_ANISOTROPY=<1-16>` and `RECOMP_SKIP_BOOT_WAITS=1` override the settings panel's file, `ucc2_video.ini` in the data folder (below).
 
-Everything the game keeps is in `%LOCALAPPDATA%\uc2-recomp` (`src/data_dir.c`): saves (`UDATA`, `TDATA`), the
-partition images and caches the runtime makes, the settings file, and the shader caches (`vsh`, `psh`). The folder
-follows `LOCALAPPDATA`, so a run with it set elsewhere starts from a clean profile. Builds before 0.5 used the shared
+Everything the game keeps is in its data folder (`src/data_dir.c`): saves (`UDATA`, `TDATA`), the partition images
+and caches the runtime makes, the settings file, and the shader caches (`vsh`, `psh`). The folder is, first match
+wins: `RECOMPLAUNCHER_DATA` when RecompLauncher sets it; `data` beside the exe when a file named `portable.txt` is
+there (portable mode; if that folder can't be made, the normal one is used); else `%LOCALAPPDATA%\uc2-recomp`. The
+log's `[DATA] data folder:` line names it and why. The first start with the launcher's folder or the portable one
+missing or empty copies this title's saves, settings and shader caches from `%LOCALAPPDATA%\uc2-recomp` (or
+`\xboxrecomp`) and writes nothing under `LOCALAPPDATA`. `%LOCALAPPDATA%\uc2-recomp` follows `LOCALAPPDATA`, so a run
+with it set elsewhere starts from a clean profile. Builds before 0.5 used the shared
 `%LOCALAPPDATA%\xboxrecomp`; when the new folder is missing, the first start copies this title's `UDATA\4d570021`,
 `TDATA\4d570021`, `ucc2_video.ini`, `vsh` and `psh` from there (the log's `[DATA]` lines list them) and changes
 nothing in it. `RECOMP_SAVE_DIR=<dir>` still moves just `UDATA`, `TDATA` and `TitleCache` for one run.

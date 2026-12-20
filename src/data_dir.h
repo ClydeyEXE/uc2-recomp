@@ -6,9 +6,10 @@
 
 #include <stddef.h>
 
-/* The folder, created on first use (after the one-time copy from the old shared
- * folder): %LOCALAPPDATA%\uc2-recomp. In the ANSI code page, for the A-suffixed
- * Win32 calls and fopen; "" if there is none. */
+/* The folder, created on first use (after the one-time copy from the folder used
+ * before): RECOMPLAUNCHER_DATA under RecompLauncher, <exe folder>\data when
+ * portable.txt is beside the exe, else %LOCALAPPDATA%\uc2-recomp. In the ANSI
+ * code page, for the A-suffixed Win32 calls and fopen; "" if there is none. */
 const char *ucc2_data_dir(void);
 
 /* The same folder in UTF-8, for xbox_path_init; NULL if there is none. */

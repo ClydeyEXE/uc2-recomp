@@ -80,6 +80,12 @@ Settings are saved, along with your game saves, in `%LOCALAPPDATA%\uc2-recomp`. 
 version you're running. Older versions used `%LOCALAPPDATA%\xboxrecomp`, a folder other games built on xboxrecomp share;
 the first start of a newer version copies this game's saves and settings from there, and leaves that folder as it was.
 
+To keep saves and settings with the game instead, for a game on a USB stick or in a synced folder, put an empty file
+named `portable.txt` beside `ucc2_recomp.exe`. They then go in a `data` folder beside the exe, and nothing is written to
+`%LOCALAPPDATA%`. The first portable start copies your saves and settings from `%LOCALAPPDATA%\uc2-recomp`, if you
+have any, and leaves them there too. Delete `portable.txt` to go back; the `data` folder is not copied back. Under
+RecompLauncher, the launcher's own data folder is used instead.
+
 If the game hitches for about a quarter of a second every 9 seconds or so, check for RivaTuner Statistics Server: its
 overlay hook stalls the game even with its frame limit off. Set the game's detection level to None in RivaTuner, or
 close it, and use the frame limit above instead.
