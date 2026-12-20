@@ -2,6 +2,7 @@
 
     python -I tools/test_check_release.py
 """
+import json
 import os
 import struct
 import sys
@@ -9,7 +10,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from check_release import check, pe_imports  # noqa: E402
+from check_release import MANIFEST, check, check_manifest, pe_imports  # noqa: E402
+from check_files import REPO  # noqa: E402
 
 KEY = bytes(range(16))
 KEYS = [KEY, KEY.hex().encode(), KEY.hex().upper().encode()]
@@ -25,6 +27,9 @@ class CheckRelease(unittest.TestCase):
         self.put(self.stage, "ucc2_recomp.exe", b"MZ not a real exe")
         self.put(self.stage, "README.md", b"# readme")
         self.put(self.stage, "licenses/NOTICE", b"notice")
+        with open(os.path.join(REPO, MANIFEST), "rb") as f:
+            self.manifest = json.loads(f.read())
+        self.put_manifest()
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -32,6 +37,12 @@ class CheckRelease(unittest.TestCase):
     def put(self, folder, name, data):
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
+
+    def put_manifest(self):
+        self.put(self.stage, MANIFEST, json.dumps(self.manifest).encode())
+
+    def why(self):
+        return [why for _, why in check_manifest(self.stage)]
 
     def names(self):
         return [name for name, _ in check(self.stage, KEYS, self.assets)]
@@ -65,6 +76,56 @@ class CheckRelease(unittest.TestCase):
         self.put(self.stage, "ucc2_recomp.exe", tiny_pe(["KERNEL32.dll", "d3d11.dll"]))
         self.assertEqual(self.names(), [])
         self.assertEqual(pe_imports(tiny_pe(["KERNEL32.dll", "d3d11.dll"])), ["KERNEL32.dll", "d3d11.dll"])
+
+
+    # recomplauncher.json, starting from the repo's own.
+    def test_repo_manifest_passes(self):
+        self.assertEqual(self.why(), [])
+
+    def test_missing_manifest_is_refused(self):
+        os.remove(os.path.join(self.stage, MANIFEST))
+        self.assertEqual(len(self.why()), 1)
+
+    def test_bad_json_is_refused(self):
+        self.put(self.stage, MANIFEST, b"{ not json")
+        self.assertIn("not valid JSON", self.why()[0])
+
+    def test_wrong_repo_format_and_unknown_key_are_refused(self):
+        self.manifest.update(repo="someone/else", format=2, extra=1)
+        self.put_manifest()
+        self.assertEqual(len(self.why()), 3)
+
+    def test_program_the_release_lacks_is_refused(self):
+        self.manifest["start"]["program"] = ["other.exe"]
+        self.put_manifest()
+        self.assertEqual(len(self.why()), 1)
+
+    def test_undeclared_input_and_read_only_place_are_refused(self):
+        self.manifest["start"]["args"] = ["--game", "{input:disc9}", "--x={documents}/x"]
+        self.put_manifest()
+        self.assertEqual(len(self.why()), 2)
+
+    def test_saves_outside_data_or_climbing_out_are_refused(self):
+        self.manifest["saves"] = ["{data}/UDATA", "C:/Users/x/saves", "{data}/../up", "{data}/*/s.sav"]
+        self.put_manifest()
+        self.assertEqual(len(self.why()), 3)
+
+    def test_game_input_without_check_is_refused(self):
+        del self.manifest["inputs"][0]["check"]
+        self.put_manifest()
+        self.assertEqual(len(self.why()), 1)
+
+    def test_portable_flag_and_data_folder_must_not_ship(self):
+        self.put(self.stage, "portable.txt", b"")
+        os.makedirs(os.path.join(self.stage, "recompdata"))
+        self.assertEqual(sorted(n for n, _ in check_manifest(self.stage)), ["portable.txt", "recompdata"])
+
+    def test_repo_manifest_runs_the_disc_check_as_its_setup_step(self):
+        m = self.manifest
+        self.assertIn("--check-game", m["prepare"]["args"])
+        self.assertEqual(m["start"]["program"], ["ucc2_recomp.exe"])
+        self.assertEqual(m["start"]["args"], ["--game", "{input:game}"])
+        self.assertEqual(m["inputs"][0]["check"], {"xdvdfs": "default.xbe", "file": "default.xbe"})
 
 
 def tiny_pe(dlls):

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Unreal Championship 2: The Liandri Conflict",
+  "repo": "ClydeyEXE/uc2-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Unreal Championship 2: The Liandri Conflict disc (USA/Europe): a disc image (.iso) or an extracted game folder",
+      "help": "A dump of your own Xbox disc, as an .iso or a folder with default.xbe in it. Only the USA/Europe release works.",
+      "formats": [
+        { "type": "file", "extensions": ["iso"] },
+        { "type": "folder" }
+      ],
+      "check": { "xdvdfs": "default.xbe", "file": "default.xbe" }
+    }
+  ],
+  "prepare": {
+    "program": ["ucc2_recomp.exe"],
+    "args": ["--check-game", "--game", "{input:game}"],
+    "label": "Checking your disc is the USA/Europe release"
+  },
+  "start": {
+    "program": ["ucc2_recomp.exe"],
+    "args": ["--game", "{input:game}"]
+  },
+  "saves": [
+    "{data}/UDATA/4d570021",
+    "{data}/TDATA/4d570021",
+    "{data}/ucc2_video.ini"
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "exit_codes": {
+    "2": "It couldn't read your copy of the game. Pick it again on the game's page.",
+    "3": "Your copy isn't the USA/Europe release of Unreal Championship 2, or it was modified. Pick an unmodified dump of that disc on the game's page."
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11" } }
+  }
+}

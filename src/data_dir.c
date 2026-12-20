@@ -17,12 +17,12 @@
  * (Partition*.img, Cache) and TitleCache are not, so two games could write each
  * other's cache files. Our settings file and shader caches sat there too.
  *
- * On the first start with the folder missing (or, for 1 and 2, empty: the
- * launcher makes it before the game starts), this game's own data is copied in
- * from the folder it used before: its title's UDATA and TDATA folders, the
- * settings file and the shader caches. For 1 and 2 that is
+ * On the first start with the folder missing (or, for 2, empty), this game's
+ * own data is copied in from the folder it used before: its title's UDATA and
+ * TDATA folders, the settings file and the shader caches. For 2 that is
  * %LOCALAPPDATA%\uc2-recomp, or \xboxrecomp if that is missing too; for 3 it is
- * \xboxrecomp. Copied, not moved, and nothing in the old folder is touched, so
+ * \xboxrecomp. The launcher's folder (1) is never filled this way: its rules
+ * forbid copying old files over on a first start, and its Saves tab moves saves. Copied, not moved, and nothing in the old folder is touched, so
  * portable mode and the launcher write nothing under LOCALAPPDATA. The caches
  * the title rebuilds (the partitions, Cache, TitleCache) start empty. The copy
  * goes to a .partial folder that is renamed when it is done, so a start that
@@ -232,22 +232,24 @@ static BOOL CALLBACK data_dir_init(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
     WCHAR root[MAX_PATH], old[MAX_PATH], local[MAX_PATH];
     const char *why = NULL;
-    int have_root;
+    int have_root, launcher;
     BOOL lossy = FALSE;
     (void)once; (void)param; (void)ctx;
 
     have_root = data_root(root) &&
                 swprintf_s(local, MAX_PATH, L"%s\\%s", root, DATA_DIR_NAME) >= 0;
 
-    /* The launcher's folder, or portable mode. Each copies from the normal
-     * folder (or the old shared one) on its first start, and writes nothing
-     * under LOCALAPPDATA. */
-    if (launcher_dir(s_wdir))
+    /* The launcher's folder, or portable mode. Neither writes under
+     * LOCALAPPDATA. Portable mode copies from the normal folder (or the old
+     * shared one) on its first start; the launcher's folder starts empty, as
+     * RecompLauncher's rules ask (a game copying old files over on its first
+     * start is sent back, #45): a player brings saves across with its Saves tab. */
+    if ((launcher = launcher_dir(s_wdir)) != 0)
         why = "RECOMPLAUNCHER_DATA";
     else if (portable_dir(s_wdir))
         why = "portable mode: portable.txt is beside the exe";
     if (why) {
-        if (have_root) {
+        if (have_root && !launcher) {
             if (exists(local))
                 migrate(local, s_wdir, 1);
             else if (swprintf_s(old, MAX_PATH, L"%s\\%s", root, OLD_DIR_NAME) >= 0)

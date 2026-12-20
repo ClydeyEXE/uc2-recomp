@@ -220,13 +220,13 @@ def settings_file(env, exe):
     local = os.path.join(base, "uc2-recomp")
     # Before its first start the game has not yet copied the file across from
     # the folder it used before: uc2-recomp, or the one it shared with other
-    # xboxrecomp games (#39).
+    # xboxrecomp games (#39). The launcher's folder is never filled that way
+    # (#45), so a missing file there means the defaults.
     before = local if os.path.isdir(local) else os.path.join(base, "xboxrecomp")
-    own = env.get("RECOMPLAUNCHER_DATA", "")
-    if not own:
-        exe_dir = os.path.dirname(os.path.abspath(exe))
-        if os.path.isfile(os.path.join(exe_dir, "portable.txt")):
-            own = os.path.join(exe_dir, "data")
+    if env.get("RECOMPLAUNCHER_DATA"):
+        return os.path.join(env["RECOMPLAUNCHER_DATA"], name)
+    exe_dir = os.path.dirname(os.path.abspath(exe))
+    own = os.path.join(exe_dir, "data") if os.path.isfile(os.path.join(exe_dir, "portable.txt")) else ""
     if own:
         return os.path.join(own if os.path.isfile(os.path.join(own, name)) else before, name)
     return os.path.join(local if os.path.isdir(local) else before, name)

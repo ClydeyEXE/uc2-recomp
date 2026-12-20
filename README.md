@@ -84,7 +84,9 @@ To keep saves and settings with the game instead, for a game on a USB stick or i
 named `portable.txt` beside `ucc2_recomp.exe`. They then go in a `data` folder beside the exe, and nothing is written to
 `%LOCALAPPDATA%`. The first portable start copies your saves and settings from `%LOCALAPPDATA%\uc2-recomp`, if you
 have any, and leaves them there too. Delete `portable.txt` to go back; the `data` folder is not copied back. Under
-RecompLauncher, the launcher's own data folder is used instead.
+RecompLauncher, the launcher's own data folder (`recompdata` in the game's folder) is used instead, and starts empty:
+bring saves from an earlier install across with the launcher's Saves tab, or by copying `UDATA` and `TDATA` from
+`%LOCALAPPDATA%\uc2-recomp` into it.
 
 If the game hitches for about a quarter of a second every 9 seconds or so, check for RivaTuner Statistics Server: its
 overlay hook stalls the game even with its frame limit off. Set the game's detection level to None in RivaTuner, or
@@ -92,7 +94,7 @@ close it, and use the frame limit above instead.
 
 ## Contributing
 Bug reports are welcome: the [bug report form](https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml)
-asks for your version, your GPU and the end of `play_log.txt` (beside `ucc2_recomp.exe`, or in the source folder for a source build). Please attach no game files.
+asks for your version, your GPU and the end of `play_log.txt` (beside `ucc2_recomp.exe`, or in the source folder for a source build; under RecompLauncher, `recompdata\logs\play_log.log` in the game's folder). Please attach no game files.
 Code contributions aren't taken; see [CONTRIBUTING.md](CONTRIBUTING.md). For working on the code yourself,
 see [docs/BUILDING.md](docs/BUILDING.md) (the build by hand, run-time settings), [docs/DEVELOPING.md](docs/DEVELOPING.md)
 (debugging tools) and [docs/HISTORY.md](docs/HISTORY.md) (past bugs and their fixes).

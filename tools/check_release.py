@@ -1,12 +1,19 @@
-"""Checks a staged release folder before tools/release.ps1 zips it. Usage: python -I tools/check_release.py <folder>
+"""Checks a staged release folder before tools/release.ps1 zips it. Usage: python -I tools/check_release.py <folder> [--schema <file>]
 
 Refuses the folder if any file in it contains a certificate key from assets/default.xbe (in hex or raw; the keys are
 never printed), is a byte-for-byte copy of a file under assets/ (the disc), or is a game, image or binary file type
 other than the game exe itself. Without assets/default.xbe the key check cannot run, so that is refused too.
 It also refuses a game exe that imports a Visual C++ runtime DLL (vcruntime, msvcp, the UCRT's api-ms-win-crt
 forwarders...): a player's PC may not have the redistributable, so the build links the runtime in (/MT, #35).
+
+It also checks recomplauncher.json, RecompLauncher's manifest (#45), which must be at the top of the folder: that it
+is JSON with format 1, names this repo, starts a program the folder has, uses only inputs it declares, keeps saves and
+folders under {data} or {install}, and that no recompdata folder or portable.txt ships (either would override the
+launcher's data folder). With --schema <file> it is also validated against a copy of the launcher's published schema
+(https://recomplauncher.com/schema/recomplauncher.json), which needs the jsonschema package.
 """
 import hashlib
+import json
 import os
 import re
 import struct
@@ -16,6 +23,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_files import BLOCKED_TYPES, REPO, cert_keys  # noqa: E402
 
 EXE = "ucc2_recomp.exe"
+MANIFEST = "recomplauncher.json"
+MANIFEST_SCHEMA = "https://recomplauncher.com/schema/recomplauncher.json"
+MANIFEST_REPO = "ClydeyEXE/uc2-recomp"
+# The schema's top-level keys (it allows no others).
+MANIFEST_KEYS = {"$schema", "format", "name", "repo", "inputs", "game", "start", "prepare", "config", "folders",
+                 "exit_codes", "settings", "groups", "saves", "android_saves", "android_saves_shared", "games",
+                 "looks", "mods", "actions", "system", "retroachievements"}
+TOKEN = re.compile(r"\{([^{}]*)\}")
+# Tokens the launcher fills in; {documents} and the like are read-only places, never for a game's own files.
+FILL_TOKENS = {"install", "data", "pad"}
 
 
 def sha256(path):
@@ -79,6 +96,108 @@ def pe_imports(data):
         return None
 
 
+def check_manifest(folder):
+    """Problems with recomplauncher.json in folder, as (relative name, why)."""
+    path = os.path.join(folder, MANIFEST)
+    if not os.path.isfile(path):
+        return [(MANIFEST, "is missing: RecompLauncher reads it from the top of the zip")]
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+    except (ValueError, UnicodeDecodeError) as e:
+        return [(MANIFEST, "is not valid JSON (%s)" % e)]
+    if not isinstance(m, dict):
+        return [(MANIFEST, "is not a JSON object")]
+    bad = []
+
+    def say(why):
+        bad.append((MANIFEST, why))
+
+    if m.get("format") != 1:
+        say("needs \"format\": 1")
+    if m.get("$schema") != MANIFEST_SCHEMA:
+        say("needs \"$schema\": \"%s\"" % MANIFEST_SCHEMA)
+    if m.get("repo") != MANIFEST_REPO:
+        say("needs \"repo\": \"%s\", or the launcher will not use it for this project" % MANIFEST_REPO)
+    for key in sorted(set(m) - MANIFEST_KEYS):
+        say("has \"%s\", which the launcher's schema does not allow" % key)
+
+    inputs = m.get("inputs") if isinstance(m.get("inputs"), list) else []
+    ids = set()
+    for i, inp in enumerate(inputs):
+        if not isinstance(inp, dict) or not inp.get("id") or not inp.get("label"):
+            say("inputs[%d] needs an id and a label" % i)
+            continue
+        ids.add(inp["id"])
+        if "shared" not in inp and not inp.get("formats"):
+            say("input %s needs formats" % inp["id"])
+        if inp.get("role", "game") in ("game", "disc") and not inp.get("check"):
+            say("input %s has no check, so any file would be taken for the game" % inp["id"])
+
+    def values(part):
+        return [v for v in list(part.get("args", [])) + list(part.get("env", {}).values()) if isinstance(v, str)]
+
+    def tokens(where, text):
+        for t in TOKEN.findall(text):
+            if t.startswith("input:"):
+                if t[6:] not in ids:
+                    say("%s uses {%s}, but there is no input %s" % (where, t, t[6:]))
+            elif t not in FILL_TOKENS:
+                say("%s uses {%s}, which is not a place the game may use" % (where, t))
+
+    for part in ("start", "prepare"):
+        spec = m.get(part)
+        if spec is None:
+            if part == "start":
+                say("has no start, so the launcher cannot play the game")
+            continue
+        programs = spec.get("program") if isinstance(spec, dict) else None
+        if not isinstance(programs, list) or not programs:
+            say("%s needs a program list" % part)
+            continue
+        if not any(isinstance(p, str) and os.path.isfile(os.path.join(folder, p)) for p in programs):
+            say("%s.program names %s, which the release does not have" % (part, ", ".join(map(str, programs))))
+        for v in values(spec):
+            tokens(part, v)
+
+    places = [("saves", p) for p in m.get("saves", [])]
+    for name, entries in (m.get("folders") or {}).items():
+        places += [("folders.%s" % name, e.get("path", "") if isinstance(e, dict) else e) for e in entries]
+    for where, p in places:
+        if not isinstance(p, str) or not re.match(r"^\{(data|install)\}(/|$)", p):
+            say("%s entry %r is not under {data} or {install}" % (where, p))
+        elif ".." in p.replace("\\", "/").split("/"):
+            say("%s entry %r climbs out with .." % (where, p))
+        elif "*" in p.rsplit("/", 1)[0]:
+            say("%s entry %r has a * before its last part, which matches nothing" % (where, p))
+    for name in ("recompdata", "portable.txt"):
+        if os.path.exists(os.path.join(folder, name)):
+            bad.append((name, "must not ship: it would take the place of the launcher's data folder"))
+    return bad
+
+
+def check_schema(folder, schema_path):
+    """Validation errors of recomplauncher.json against a copy of the launcher's schema, as (name, why)."""
+    # Without tools/ on the path: tools/dis.py would shadow the standard library's dis, which jsonschema imports.
+    tools = os.path.dirname(os.path.abspath(__file__))
+    saved = sys.path[:]
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != tools]
+    try:
+        import jsonschema
+    except ImportError:
+        return [(MANIFEST, "cannot be checked against the schema: the jsonschema package is not installed "
+                           "(python -m pip install jsonschema)")]
+    finally:
+        sys.path[:] = saved
+    with open(schema_path, encoding="utf-8") as f:
+        schema = json.load(f)
+    with open(os.path.join(folder, MANIFEST), encoding="utf-8") as f:
+        m = json.load(f)
+    validator = jsonschema.validators.validator_for(schema)(schema)
+    return [(MANIFEST, "does not fit the schema at %s: %s" % ("/".join(map(str, e.path)) or "(top)", e.message))
+            for e in validator.iter_errors(m)]
+
+
 def check(folder, keys, assets):
     """The problems found, as (relative name, why). An empty list means the folder may be zipped."""
     bad = []
@@ -108,10 +227,16 @@ def check(folder, keys, assets):
 
 
 def main(argv):
-    if len(argv) != 2 or not os.path.isdir(argv[1]):
+    schema = None
+    if len(argv) == 4 and argv[2] == "--schema":
+        schema = argv[3]
+        argv = argv[:2]
+    if len(argv) != 2 or not os.path.isdir(argv[1]) or (schema and not os.path.isfile(schema)):
         print(__doc__.strip())
         return 2
-    bad = check(argv[1], cert_keys(), os.path.join(REPO, "assets"))
+    bad = check(argv[1], cert_keys(), os.path.join(REPO, "assets")) + check_manifest(argv[1])
+    if schema and not bad:
+        bad = check_schema(argv[1], schema)
     for name, why in bad:
         print(f"blocked: {name} {why}")
     if bad:
@@ -120,7 +245,8 @@ def main(argv):
     exe = os.path.join(argv[1], EXE)
     if os.path.exists(exe):
         print("%s imports: %s" % (EXE, ", ".join(pe_imports(open(exe, "rb").read()) or ["(not a PE file)"])))
-    print(f"checked {count} files for certificate keys, disc files and binary types")
+    print(f"checked {count} files for certificate keys, disc files and binary types, and {MANIFEST}"
+          + (" (against the schema too)" if schema else ""))
     return 0
 
 
