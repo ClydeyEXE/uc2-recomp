@@ -6,7 +6,9 @@
 # The zip holds what a player needs: the exe, README, LICENSE, the licence notices for the toolkit (MIT, with xemu
 # parts under LGPL-2.1-or-later) and for tools/xboxkrnl.exe.def (CC0), and recomplauncher.json when it exists.
 # Before zipping, tools/check_release.py checks every file for the local default.xbe's certificate keys and for
-# copies of disc files, so a release machine needs assets/ as setup left it. CI cannot build the game, so this runs
+# copies of disc files, and that the exe needs no Visual C++ runtime DLL, so a release machine needs assets/ as setup
+# left it. The exe checks the player's disc against the default.xbe it was built from (tools/xbe_digests.cmake), so
+# build from the USA/Europe disc that setup checks. CI cannot build the game, so this runs
 # on a machine that has built it; build at the release tag first, so the exe reports the same version.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Version,
@@ -79,6 +81,8 @@ hunks for its src/apu/ files change xemu code and are LGPL-2.1-or-later, the res
 The complete source, from which you can rebuild and relink this program with a modified version of the LGPL parts:
   $origin/tree/$Version
   xboxrecomp at commit $pin, with the patches in patches/ applied
+Setup.cmd in that source does the whole build. The translated game code is not in the source, as it is made from
+the game: Setup.cmd makes it from your own copy of the disc, the same copy this program needs to run.
 
 The kernel import table, tools/xboxkrnl.exe.def, is CC0-1.0, (c) 2017 Stefan Schmidt
 (https://creativecommons.org/publicdomain/zero/1.0/).
@@ -100,8 +104,19 @@ if ($LASTEXITCODE -ne 0) {
     Fail "the staged files failed the check; nothing was zipped"
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+# Entry by entry, with / in the names: Windows PowerShell's ZipFile.CreateFromDirectory writes licenses\x.txt, which
+# unzip, macOS and some launchers take as one file name with a backslash in it.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    foreach ($file in Get-ChildItem -Recurse -File $stage) {
+        $entry = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry,
+            [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+} finally {
+    $archive.Dispose()
+}
 Remove-Item -Recurse -Force $stage
 
 # The format sha256sum -c reads: "<hash>  <file name>".

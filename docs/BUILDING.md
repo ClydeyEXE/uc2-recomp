@@ -75,11 +75,22 @@ passes the engine the real frame delta but never less than 0.0005 s (`docs/HISTO
 game time would run faster than real time, and menus and cutscenes otherwise reach 1,000 fps and more.
 `RECOMP_FPS_CEILING=<fps>` changes the ceiling for one run, and 0 removes it.
 
+The game comes from `--game <folder or .iso>` (kept in `game_path.txt` in the data folder for later starts),
+`RECOMP_GAME_ISO=<.iso or folder>` (for one run, not kept), the kept path, `assets` in the current folder, beside the exe
+or two folders up from it, and last a file picker (`src/game_disc.c`). Whichever it is, its `default.xbe` must match
+the one the exe was built from: the build writes that XBE's title ID and section digests into the exe
+(`tools/xbe_digests.cmake`, from `assets/default.xbe`), and the game refuses another game, another release or a
+modified copy with a dialog and exit code 3 (2 when there is no game). `--check-game` only checks, with no dialog,
+and exits 0 when it passes. The log's `[GAME]` line says which copy was used and where it came from. A build with no
+`assets/default.xbe` skips the check.
+
 The first line of the log is the version: `git describe` at build time, with `-modified` if tracked files had changes,
 or for a source zip, `tools/version.txt`, which git fills in as it makes the zip.
 
-To run by hand, from the repo root because paths are
-relative, these settings are required:
+Started with no `RECOMP_` variable set at all (double-clicked, or from a launcher), the exe uses `play.ps1`'s settings
+and logs to `play_log.txt` beside itself (`player_defaults` in `src/main.c`). Any `RECOMP_` variable other than
+`RECOMP_GAME_ISO` turns that off, so the scripts and a run by hand get exactly what they set, and then these settings
+are required:
 
 - `RECOMP_EXT_VMA=1`: without it the game loops forever walking memory.
 - `RECOMP_AC97_READY=1`: without it `DirectSoundCreate` fails and the game skips D3D device creation.

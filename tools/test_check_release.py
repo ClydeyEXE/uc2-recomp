@@ -3,12 +3,13 @@
     python -I tools/test_check_release.py
 """
 import os
+import struct
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from check_release import check  # noqa: E402
+from check_release import check, pe_imports  # noqa: E402
 
 KEY = bytes(range(16))
 KEYS = [KEY, KEY.hex().encode(), KEY.hex().upper().encode()]
@@ -55,6 +56,36 @@ class CheckRelease(unittest.TestCase):
         self.put(self.stage, "ucc2_recomp.pdb", b"symbols")
         self.put(self.stage, "other.dll", b"dll")
         self.assertEqual(sorted(self.names()), ["other.dll", "ucc2_recomp.pdb"])
+
+    def test_exe_that_needs_the_vc_runtime_is_refused(self):
+        self.put(self.stage, "ucc2_recomp.exe", tiny_pe(["KERNEL32.dll", "VCRUNTIME140.dll"]))
+        self.assertEqual(self.names(), ["ucc2_recomp.exe"])
+
+    def test_exe_with_only_system_imports_passes(self):
+        self.put(self.stage, "ucc2_recomp.exe", tiny_pe(["KERNEL32.dll", "d3d11.dll"]))
+        self.assertEqual(self.names(), [])
+        self.assertEqual(pe_imports(tiny_pe(["KERNEL32.dll", "d3d11.dll"])), ["KERNEL32.dll", "d3d11.dll"])
+
+
+def tiny_pe(dlls):
+    """A PE32+ header with one section holding an import table for dlls: enough for pe_imports."""
+    pe, opt_size, sec_rva, sec_raw = 0x40, 240, 0x1000, 0x200
+    table = bytearray(20 * (len(dlls) + 1))
+    names = b""
+    for i, dll in enumerate(dlls):
+        struct.pack_into("<I", table, i * 20 + 12, sec_rva + len(table) + len(names))
+        names += dll.encode() + b"\0"
+    body = bytes(table) + names
+    head = bytearray(sec_raw)
+    head[:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, pe)
+    head[pe:pe + 4] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", head, pe + 4, 0x8664, 1, 0, 0, 0, opt_size, 0x22)
+    opt = pe + 24
+    struct.pack_into("<H", head, opt, 0x20B)
+    struct.pack_into("<II", head, opt + 112 + 8, sec_rva, len(table))     # data directory 1: imports
+    struct.pack_into("<IIII", head, opt + opt_size + 8, len(body), sec_rva, len(body), sec_raw)
+    return bytes(head) + body
 
 
 if __name__ == "__main__":

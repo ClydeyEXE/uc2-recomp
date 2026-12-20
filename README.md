@@ -6,31 +6,42 @@ emulator.
 
 > [!IMPORTANT]
 > This is an unofficial fan project, not affiliated with or endorsed by Epic Games, Midway or Microsoft. It contains
-> no game data and no code from the game: you need your own copy, and the build makes the game on your machine. The
-> program it makes contains the game's code, so don't share it, and don't ask for game files or builds in Issues.
+> no game data: you need your own copy of the game, and the program reads everything it needs from your disc image as
+> it runs. Please don't ask for game files in Issues.
 
 ## Getting started
 
 **You need**
-- Windows 10 or 11
-- About 3 GB of free space, plus about 6 GB if setup needs to install the Visual Studio Build Tools
-- A disc image (`.iso`) of your own copy of the game: the USA/Europe release, which is one disc for both regions.
-  A full dump or a trimmed `.xiso.iso` both work, as setup checks the game's `default.xbe`, not the image.
+- Windows 10 or 11, 64-bit. On an **N** or **KN** edition, also install Microsoft's **Media Feature Pack**, which the
+  game's movies need.
+- A disc image (`.iso`) of your own copy of the game: the USA/Europe release, which is one disc for both regions. A
+  full dump and a trimmed `.xiso.iso` both work, and so does a folder of the disc's files.
 
 ### 1. Download
-Open the [latest release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest) and download **Source code
-(zip)** under Assets. Unzip it somewhere with space, such as `C:\Games\uc2`.
+Open the [latest release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest) and download
+**`UC2Recomp-<version>-Windows-x64.zip`** under Assets. Unzip it to a folder of its own, such as `C:\Games\uc2`.
+Nothing needs installing.
 
-### 2. Set up
-Double-click **`Setup.cmd`**, then choose your `.iso` when it asks.
+### 2. Play
+Double-click **`ucc2_recomp.exe`**. The first time, it asks for your game: choose the `.iso`, or the `default.xbe` in a
+folder of the disc's files. It checks that this is the release it was built for, then remembers it, so later starts go
+straight to the game. If the disc is another game, another release or a modified copy, it says so and asks again.
+
+To use another copy later, start it once with the new one:
+`ucc2_recomp.exe --game "D:\Games\Unreal Championship 2.iso"` (a folder works too). `--check-game` only checks the
+game and exits: code 0 if it is good, 2 if no game was found, 3 if it is the wrong one.
+
+### Build from source
+To build the program yourself instead (or to change it), download **Source code (zip)** from the same release, unzip it
+somewhere with about 3 GB free (plus about 6 GB if the Visual Studio Build Tools need installing), and double-click
+**`Setup.cmd`**, then choose your `.iso` when it asks.
 
 - If Git, Python or the Visual Studio Build Tools are missing, it asks once, then installs them.
 - It then unpacks, checks, recompiles and builds the game.
 - The first run takes **30-60 minutes**. Leave the window open until it says **Done**.
 - If it stops with an error, fix what it says and run `Setup.cmd` again. It carries on where it stopped.
 
-### 3. Play
-Double-click **`Play.cmd`**, or use the desktop shortcut that setup offers to make.
+Then double-click **`Play.cmd`**, or use the desktop shortcut that setup offers to make.
 
 ## Playing
 
@@ -75,7 +86,7 @@ close it, and use the frame limit above instead.
 
 ## Contributing
 Bug reports are welcome: the [bug report form](https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml)
-asks for your version, your GPU and the end of `play_log.txt` (in the folder you unzipped to). Please attach no game files.
+asks for your version, your GPU and the end of `play_log.txt` (beside `ucc2_recomp.exe`, or in the source folder for a source build). Please attach no game files.
 Code contributions aren't taken; see [CONTRIBUTING.md](CONTRIBUTING.md). For working on the code yourself,
 see [docs/BUILDING.md](docs/BUILDING.md) (the build by hand, run-time settings), [docs/DEVELOPING.md](docs/DEVELOPING.md)
 (debugging tools) and [docs/HISTORY.md](docs/HISTORY.md) (past bugs and their fixes).
