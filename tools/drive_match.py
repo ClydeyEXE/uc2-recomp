@@ -216,7 +216,11 @@ def video_setting(env, var, key, default):
     if not v:
         ini = configparser.ConfigParser()
         try:
-            ini.read(os.path.join(env.get("LOCALAPPDATA", ""), "uc2-recomp", "ucc2_video.ini"))
+            # Before its first start the game has not yet copied the file across
+            # from the folder it shared with other xboxrecomp games (#39).
+            base = env.get("LOCALAPPDATA", "")
+            folder = "uc2-recomp" if os.path.isdir(os.path.join(base, "uc2-recomp")) else "xboxrecomp"
+            ini.read(os.path.join(base, folder, "ucc2_video.ini"))
             v = ini.get("video", key, fallback=str(default))
         except configparser.Error:
             v = str(default)
