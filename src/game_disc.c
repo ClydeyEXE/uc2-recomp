@@ -334,6 +334,11 @@ static int found(const char *from, int keep, int check_only,
     fprintf(stderr, "[GAME] %s (from %s): default.xbe matches this build (%d sections)\n",
             s_game, from, UCC2_XBE_SECTIONS);
     if (check_only) {
+        /* Kept as a start's choice is: under RecompLauncher, game_path.txt is the
+         * setup step's prepare.done file (recomplauncher.json), which keeps the
+         * game set up across updates. */
+        if (keep)
+            save_choice();
         printf("progress 1 Your copy is the USA/Europe release this build runs\n");
         free(xbe);
         return -1;

@@ -9,20 +9,44 @@
       "label": "Your Unreal Championship 2: The Liandri Conflict disc (USA/Europe): a disc image (.iso) or an extracted game folder",
       "help": "A dump of your own Xbox disc, as an .iso or a folder with default.xbe in it. Only the USA/Europe release works.",
       "formats": [
-        { "type": "file", "extensions": ["iso"] },
-        { "type": "folder" }
+        {
+          "type": "file",
+          "extensions": [
+            "iso"
+          ]
+        },
+        {
+          "type": "folder"
+        }
       ],
-      "check": { "xdvdfs": "default.xbe", "file": "default.xbe" }
+      "check": {
+        "xdvdfs": "default.xbe",
+        "file": "default.xbe"
+      }
     }
   ],
   "prepare": {
-    "program": ["ucc2_recomp.exe"],
-    "args": ["--check-game", "--game", "{input:game}"],
-    "label": "Checking your disc is the USA/Europe release"
+    "program": [
+      "ucc2_recomp.exe"
+    ],
+    "args": [
+      "--check-game",
+      "--game",
+      "{input:game}"
+    ],
+    "label": "Checking your disc is the USA/Europe release",
+    "done": [
+      "{data}/game_path.txt"
+    ]
   },
   "start": {
-    "program": ["ucc2_recomp.exe"],
-    "args": ["--game", "{input:game}"]
+    "program": [
+      "ucc2_recomp.exe"
+    ],
+    "args": [
+      "--game",
+      "{input:game}"
+    ]
   },
   "saves": [
     "{data}/UDATA/4d570021",
@@ -30,13 +54,307 @@
     "{data}/ucc2_video.ini"
   ],
   "folders": {
-    "logs": [{ "path": "{data}/logs" }]
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
   },
   "exit_codes": {
     "2": "It couldn't read your copy of the game. Pick it again on the game's page.",
     "3": "Your copy isn't the USA/Europe release of Unreal Championship 2, or it was modified. Pick an unmodified dump of that disc on the game's page."
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d11": "11" } }
-  }
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d11": "11_0"
+      }
+    }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/ucc2_video.ini" }],
+      "new": {
+        "video/height": "480",
+        "video/widescreen": "0",
+        "video/wide_view": "0",
+        "video/fps_limit": "0",
+        "video/vsync": "0",
+        "video/sharp": "0",
+        "video/anisotropy": "1",
+        "video/fps_counter": "0",
+        "game/skip_boot_waits": "0"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Video",
+      "help": "The height the game draws at. 480 is the Xbox's own.",
+      "choices": [
+        {
+          "label": "480 (Xbox)",
+          "set": {
+            "video/height": "480"
+          }
+        },
+        {
+          "label": "720p",
+          "set": {
+            "video/height": "720"
+          }
+        },
+        {
+          "label": "960 (2x)",
+          "set": {
+            "video/height": "960"
+          }
+        },
+        {
+          "label": "1080p",
+          "set": {
+            "video/height": "1080"
+          }
+        },
+        {
+          "label": "1440p",
+          "set": {
+            "video/height": "1440"
+          }
+        },
+        {
+          "label": "1920 (4x)",
+          "set": {
+            "video/height": "1920"
+          }
+        },
+        {
+          "label": "4K",
+          "set": {
+            "video/height": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "video/height": "480"
+      }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect",
+      "group": "Video",
+      "help": "16:9 widescreen shows more to the sides; stretched widens the 4:3 picture.",
+      "choices": [
+        {
+          "label": "4:3",
+          "set": {
+            "video/widescreen": "0"
+          }
+        },
+        {
+          "label": "16:9 stretched",
+          "set": {
+            "video/widescreen": "1",
+            "video/wide_view": "0"
+          }
+        },
+        {
+          "label": "16:9 widescreen",
+          "set": {
+            "video/widescreen": "1",
+            "video/wide_view": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/widescreen": "0",
+        "video/wide_view": "0"
+      }
+    },
+    {
+      "id": "fps_limit",
+      "label": "Frame Limit",
+      "group": "Video",
+      "help": "Caps the frame rate. The in-game panel (F1) also offers one just under your display's refresh rate.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/fps_limit": "0"
+          }
+        },
+        {
+          "label": "30 fps",
+          "set": {
+            "video/fps_limit": "30"
+          }
+        },
+        {
+          "label": "60 fps",
+          "set": {
+            "video/fps_limit": "60"
+          }
+        },
+        {
+          "label": "120 fps",
+          "set": {
+            "video/fps_limit": "120"
+          }
+        },
+        {
+          "label": "144 fps",
+          "set": {
+            "video/fps_limit": "144"
+          }
+        },
+        {
+          "label": "240 fps",
+          "set": {
+            "video/fps_limit": "240"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fps_limit": "0"
+      }
+    },
+    {
+      "id": "vsync",
+      "label": "Vsync",
+      "help": "Waits for the display before each frame: no tearing, a little more delay.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/vsync": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/vsync": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/vsync": "0"
+      }
+    },
+    {
+      "id": "sharp",
+      "label": "Scaling",
+      "help": "How the picture is scaled to the window.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Smooth",
+          "set": {
+            "video/sharp": "0"
+          }
+        },
+        {
+          "label": "Sharp",
+          "set": {
+            "video/sharp": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/sharp": "0"
+      }
+    },
+    {
+      "id": "anisotropy",
+      "label": "Anisotropic Filtering",
+      "group": "Video",
+      "help": "Sharper textures at a slant. Off keeps the game's own filtering.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/anisotropy": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "video/anisotropy": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "video/anisotropy": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "video/anisotropy": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "video/anisotropy": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "video/anisotropy": "1"
+      }
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS Counter",
+      "help": "Shows the frame rate in a corner.",
+      "group": "Video",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "video/fps_counter": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "video/fps_counter": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "video/fps_counter": "0"
+      }
+    },
+    {
+      "id": "skip_boot_waits",
+      "label": "Boot Waits",
+      "help": "Skips the fixed pauses on the first screens, about 9 seconds.",
+      "group": "Game",
+      "choices": [
+        {
+          "label": "Keep",
+          "set": {
+            "game/skip_boot_waits": "0"
+          }
+        },
+        {
+          "label": "Skip",
+          "set": {
+            "game/skip_boot_waits": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "game/skip_boot_waits": "0"
+      }
+    }
+  ]
 }
