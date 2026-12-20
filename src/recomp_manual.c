@@ -424,7 +424,7 @@ void sub_002043A0(void)
  * The title's Sleep(ms), wrapping the generated body. Boot (sub_00019BB0) holds
  * its first screens for a fixed time: it sleeps out the rest of a minimum after
  * its set-up, then sleeps 4900 ms more, about 9 s of every boot with nothing to
- * do. With skip_boot_waits=1 under [game] in %LOCALAPPDATA%\uc2-recomp\ucc2_video.ini
+ * do. With skip_boot_waits=1 under [game] in the data folder's ucc2_video.ini
  * (the settings panel's "Skip boot waits"), or RECOMP_SKIP_BOOT_WAITS=1, those two
  * sleeps are 0 ms. Every other caller sleeps as before.
  */

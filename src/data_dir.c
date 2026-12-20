@@ -1,21 +1,35 @@
 /*
- * The game's own data folder, %LOCALAPPDATA%\uc2-recomp.
+ * The game's own data folder: saves, caches and settings.
  *
- * Builds before this one passed NULL to xbox_path_init, which puts everything
- * in %LOCALAPPDATA%\xboxrecomp: a folder every game on the toolkit shares.
- * UDATA and TDATA are split by title ID there, but the cache partitions
+ * Which folder, first match wins:
+ *   1. RECOMPLAUNCHER_DATA, under RecompLauncher: the launcher makes that folder
+ *      and moves and backs it up, and a game it runs may write nowhere else.
+ *   2. Portable mode: a file named portable.txt beside the exe puts the folder
+ *      in "data" beside the exe, for a game kept on a USB drive or in a synced
+ *      folder. If that folder cannot be made (a read-only drive, Program Files),
+ *      the log says so and the normal folder is used.
+ *   3. %LOCALAPPDATA%\uc2-recomp.
+ * The log's "[DATA] data folder" line says which one and why.
+ *
+ * Builds before 0.5 passed NULL to xbox_path_init, which puts everything in
+ * %LOCALAPPDATA%\xboxrecomp: a folder every game on the toolkit shares. UDATA
+ * and TDATA are split by title ID there, but the cache partitions
  * (Partition*.img, Cache) and TitleCache are not, so two games could write each
  * other's cache files. Our settings file and shader caches sat there too.
  *
- * On the first start with this folder missing, this game's own data is copied
- * across from the old one: its title's UDATA and TDATA folders, the settings
- * file and the shader caches. Copied, not moved, and nothing else is touched,
- * since the rest may belong to other games. The caches the title rebuilds (the
- * partitions, Cache, TitleCache) start empty. The copy goes to a .partial
- * folder that is renamed when it is done, so a start that dies halfway tries
- * again next time.
+ * On the first start with the folder missing (or, for 1 and 2, empty: the
+ * launcher makes it before the game starts), this game's own data is copied in
+ * from the folder it used before: its title's UDATA and TDATA folders, the
+ * settings file and the shader caches. For 1 and 2 that is
+ * %LOCALAPPDATA%\uc2-recomp, or \xboxrecomp if that is missing too; for 3 it is
+ * \xboxrecomp. Copied, not moved, and nothing in the old folder is touched, so
+ * portable mode and the launcher write nothing under LOCALAPPDATA. The caches
+ * the title rebuilds (the partitions, Cache, TitleCache) start empty. The copy
+ * goes to a .partial folder that is renamed when it is done, so a start that
+ * dies halfway tries again next time.
  *
- * RECOMP_SAVE_DIR still moves just UDATA, TDATA and TitleCache (kernel_path.c).
+ * RECOMP_SAVE_DIR still moves just UDATA, TDATA and TitleCache (kernel_path.c),
+ * whichever folder this is.
  */
 #include <windows.h>
 #include <shlobj.h>
@@ -26,6 +40,8 @@
 #include "data_dir.h"
 
 #define DATA_DIR_NAME   L"uc2-recomp"
+#define PORTABLE_FLAG   L"portable.txt"  /* beside the exe: portable mode */
+#define PORTABLE_DIR    L"data"          /* the folder beside the exe it uses */
 #define OLD_DIR_NAME    L"xboxrecomp"
 #define TITLE_ID_DIR    L"4d570021"     /* the title's UDATA / TDATA folder name */
 
@@ -87,18 +103,41 @@ static void copy_tree(const WCHAR *src, const WCHAR *dst, int *files, int *faile
     FindClose(h);
 }
 
-/* The one-time copy from <root>\xboxrecomp to dir, when dir is missing and the
- * old folder holds any of this game's data. */
-static void migrate(const WCHAR *root, const WCHAR *dir)
+/* An empty folder, which the launcher makes before the game starts. */
+static int is_empty_dir(const WCHAR *dir)
 {
-    WCHAR old[MAX_PATH], tmp[MAX_PATH], s[MAX_PATH], d[MAX_PATH];
-    int any = 0, total = 0, bad = 0;
+    WCHAR pat[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    int empty = 1;
+
+    if (swprintf_s(pat, MAX_PATH, L"%s\\*", dir) < 0)
+        return 0;
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    do {
+        if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L".."))
+            empty = 0;
+    } while (empty && FindNextFileW(h, &fd));
+    FindClose(h);
+    return empty;
+}
+
+/* The one-time copy from old to dir, when dir is missing (or empty, if
+ * empty_ok) and old holds any of this game's data. */
+static void migrate(const WCHAR *old, const WCHAR *dir, int empty_ok)
+{
+    WCHAR tmp[MAX_PATH], s[MAX_PATH], d[MAX_PATH];
+    int any = 0, total = 0, bad = 0, was_empty = 0;
     size_t i;
 
-    if (exists(dir))
-        return;
-    if (swprintf_s(old, MAX_PATH, L"%s\\%s", root, OLD_DIR_NAME) < 0 ||
-        swprintf_s(tmp, MAX_PATH, L"%s.partial", dir) < 0)
+    if (exists(dir)) {
+        if (!empty_ok || !is_empty_dir(dir))
+            return;
+        was_empty = 1;
+    }
+    if (swprintf_s(tmp, MAX_PATH, L"%s.partial", dir) < 0)
         return;
     for (i = 0; i < sizeof s_migrate / sizeof s_migrate[0]; i++) {
         if (swprintf_s(s, MAX_PATH, L"%s\\%s", old, s_migrate[i]) >= 0 && exists(s))
@@ -126,6 +165,9 @@ static void migrate(const WCHAR *root, const WCHAR *dir)
         total += files;
         bad += failed;
     }
+    /* An empty folder is taken away first so the rename can take its place. */
+    if (was_empty)
+        RemoveDirectoryW(dir);
     if (MoveFileW(tmp, dir))
         fprintf(stderr, "[DATA] copied %d file(s)%s; the old folder is left as it was\n", total,
                 bad ? ", with failures" : "");
@@ -144,19 +186,91 @@ static int data_root(WCHAR *out)
     return SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, out));
 }
 
+/* The launcher's folder, from RECOMPLAUNCHER_DATA; 0 if it is not set. */
+static int launcher_dir(WCHAR *out)
+{
+    DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", out, MAX_PATH);
+    size_t len;
+    WCHAR *p;
+
+    if (!n || n >= MAX_PATH)
+        return 0;
+    for (p = out; *p; p++)
+        if (*p == L'/')
+            *p = L'\\';
+    len = wcslen(out);
+    if (len > 3 && out[len - 1] == L'\\')
+        out[len - 1] = 0;
+    return 1;
+}
+
+/* <exe folder>\data when portable.txt is beside the exe; 0 if it is not. */
+static int portable_dir(WCHAR *out)
+{
+    WCHAR exe[MAX_PATH], flag[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    WCHAR *slash;
+
+    if (!n || n >= MAX_PATH || !(slash = wcsrchr(exe, L'\\')))
+        return 0;
+    *slash = 0;
+    if (swprintf_s(flag, MAX_PATH, L"%s\\%s", exe, PORTABLE_FLAG) < 0 || !exists(flag))
+        return 0;
+    return swprintf_s(out, MAX_PATH, L"%s\\%s", exe, PORTABLE_DIR) >= 0;
+}
+
+/* Makes dir; 0 if it is not there afterwards. */
+static int make_dir(const WCHAR *dir)
+{
+    DWORD a;
+    SHCreateDirectoryExW(NULL, dir, NULL);
+    a = GetFileAttributesW(dir);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 static BOOL CALLBACK data_dir_init(PINIT_ONCE once, PVOID param, PVOID *ctx)
 {
-    WCHAR root[MAX_PATH];
+    WCHAR root[MAX_PATH], old[MAX_PATH], local[MAX_PATH];
+    const char *why = NULL;
+    int have_root;
     BOOL lossy = FALSE;
     (void)once; (void)param; (void)ctx;
 
-    if (!data_root(root) || swprintf_s(s_wdir, MAX_PATH, L"%s\\%s", root, DATA_DIR_NAME) < 0) {
-        s_wdir[0] = 0;
-        fprintf(stderr, "[DATA] no local app data folder; saves and settings are not kept\n");
-        return TRUE;
+    have_root = data_root(root) &&
+                swprintf_s(local, MAX_PATH, L"%s\\%s", root, DATA_DIR_NAME) >= 0;
+
+    /* The launcher's folder, or portable mode. Each copies from the normal
+     * folder (or the old shared one) on its first start, and writes nothing
+     * under LOCALAPPDATA. */
+    if (launcher_dir(s_wdir))
+        why = "RECOMPLAUNCHER_DATA";
+    else if (portable_dir(s_wdir))
+        why = "portable mode: portable.txt is beside the exe";
+    if (why) {
+        if (have_root) {
+            if (exists(local))
+                migrate(local, s_wdir, 1);
+            else if (swprintf_s(old, MAX_PATH, L"%s\\%s", root, OLD_DIR_NAME) >= 0)
+                migrate(old, s_wdir, 1);
+        }
+        if (!make_dir(s_wdir)) {
+            fprintf(stderr, "[DATA] could not make %ls (%s; error %lu); using the normal folder\n",
+                    s_wdir, why, GetLastError());
+            why = NULL;
+        }
     }
-    migrate(root, s_wdir);
-    SHCreateDirectoryExW(NULL, s_wdir, NULL);
+    if (!why) {
+        if (!have_root) {
+            s_wdir[0] = 0;
+            fprintf(stderr, "[DATA] no local app data folder; saves and settings are not kept\n");
+            return TRUE;
+        }
+        wcscpy_s(s_wdir, MAX_PATH, local);
+        if (swprintf_s(old, MAX_PATH, L"%s\\%s", root, OLD_DIR_NAME) >= 0)
+            migrate(old, s_wdir, 0);
+        SHCreateDirectoryExW(NULL, s_wdir, NULL);
+        why = "the normal folder";
+    }
 
     WideCharToMultiByte(CP_UTF8, 0, s_wdir, -1, s_dir_utf8, sizeof s_dir_utf8, NULL, NULL);
     /* Our files are opened through the ANSI calls. A user name the code page
@@ -168,7 +282,7 @@ static BOOL CALLBACK data_dir_init(PINIT_ONCE once, PVOID param, PVOID *ctx)
             !WideCharToMultiByte(CP_ACP, 0, shortp, -1, s_dir, sizeof s_dir, NULL, &lossy) || lossy)
             s_dir[0] = 0;
     }
-    fprintf(stderr, "[DATA] data folder: %ls\n", s_wdir);
+    fprintf(stderr, "[DATA] data folder: %ls (%s)\n", s_wdir, why);
     return TRUE;
 }
 
