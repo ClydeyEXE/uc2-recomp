@@ -777,6 +777,11 @@ def main():
         try:
             hud, total = stay(drv, args.secs)
             early = ""
+            # A match that drops back to the menus keeps the game up and its log clean,
+            # so only the frames show it: the HUD must be in most of them.
+            if total and hud * 2 < total:
+                early = "; HUD missing from most frames (left the match?)"
+                ok = False
         except Failed as e:
             hud, total, early = 0, 0, "; match ended early: %s at %.1f s" % (e, drv.now())
             ok = False
