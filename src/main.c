@@ -394,6 +394,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* The data folder before anything reads from it: its first use copies the
      * old shared folder's data across (data_dir.c). */
     ucc2_data_dir();
+    /* Keep the display and the PC awake while the game runs: pad input does not
+     * reset Windows' idle timer, so a player on a controller would otherwise have
+     * the display turn off mid-match, and once it is off each Present blocks for
+     * about 200 ms (the game drops to about 4 fps). Held until the process ends. */
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     printf("Loading XBE...\n");
 
     /* Install VEH handler (first handler in chain) */
