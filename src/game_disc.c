@@ -198,33 +198,45 @@ static enum check try_game(const char *path, void **xbe, size_t *size,
     return CHECK_OK;
 }
 
-/* Says what is wrong, in the log and (unless --check-game) in a dialog. */
+/* Says what is wrong, in the log and (unless --check-game) in a dialog. --check-game also prints
+ * it on stdout as RecompLauncher's "wrong-input game <reason>" line: the launcher runs the check
+ * as its setup step (recomplauncher.json, #45), reopens the game's row with that reason and lets
+ * the player choose another copy. One line, without the path: the player has just picked it. */
 static void report(enum check r, const char *path, const char *from, uint32_t title, const char *section)
 {
-    char msg[2048], what[1024];
+    char msg[2048], what[1024], line[512];
     WCHAR wmsg[2048];
 
     switch (r) {
     case CHECK_MISSING:
         snprintf(what, sizeof what, "Cannot find or read the game at\n%s", path);
+        snprintf(line, sizeof line, "Cannot read that disc image or folder.");
         break;
     case CHECK_NOT_XBE:
         snprintf(what, sizeof what, "%s\n\nis not an Xbox game: it has no default.xbe. Choose a disc image (.iso) "
                  "of Unreal Championship 2, or the default.xbe in a folder extracted from one.", path);
+        snprintf(line, sizeof line, "That is not an Xbox game: it has no default.xbe. Choose your Unreal "
+                 "Championship 2 disc image (.iso) or a folder extracted from it.");
         break;
     case CHECK_NOT_UC2:
         snprintf(what, sizeof what, "%s\n\nis another Xbox game (title ID %08X), not Unreal Championship 2: "
                  "The Liandri Conflict.", path, title);
+        snprintf(line, sizeof line, "That is another Xbox game (title ID %08X), not Unreal Championship 2: "
+                 "The Liandri Conflict.", title);
         break;
     case CHECK_OTHER_RELEASE:
         snprintf(what, sizeof what, "%s\n\nis Unreal Championship 2, but not the release this program is built "
                  "for (the USA/Europe disc), or its default.xbe was patched: it differs%s%s.\n\nThis program "
                  "runs only an unmodified copy of that release.", path,
                  section[0] ? " in section " : "", section);
+        snprintf(line, sizeof line, "That is Unreal Championship 2, but not the USA/Europe release this build "
+                 "runs, or its default.xbe was patched. Use an unmodified dump of the USA/Europe disc.");
         break;
     case CHECK_MODIFIED:
         snprintf(what, sizeof what, "%s\n\nhas a modified or damaged default.xbe: its section %s does not match its "
                  "own checksum.\n\nUse an unmodified dump of your disc.", path, section);
+        snprintf(line, sizeof line, "That copy's default.xbe is modified or damaged (section %s). Use an "
+                 "unmodified dump of your disc.", section);
         break;
     default:
         return;
@@ -232,8 +244,10 @@ static void report(enum check r, const char *path, const char *from, uint32_t ti
     fprintf(stderr, "[GAME] %s (from %s): %s\n", path, from, r == CHECK_MISSING ? "not found" :
             r == CHECK_NOT_XBE ? "no default.xbe" : r == CHECK_NOT_UC2 ? "another game" :
             r == CHECK_OTHER_RELEASE ? "another release or patched" : "modified or damaged");
-    if (s_quiet)
+    if (s_quiet) {
+        printf("wrong-input game %s\n", line);
         return;
+    }
     snprintf(msg, sizeof msg, "%s", what);
     to_wide(msg, wmsg, 2048);
     MessageBoxW(NULL, wmsg, L"Unreal Championship 2", MB_ICONERROR | MB_OK);
@@ -320,6 +334,7 @@ static int found(const char *from, int keep, int check_only,
     fprintf(stderr, "[GAME] %s (from %s): default.xbe matches this build (%d sections)\n",
             s_game, from, UCC2_XBE_SECTIONS);
     if (check_only) {
+        printf("progress 1 Your copy is the USA/Europe release this build runs\n");
         free(xbe);
         return -1;
     }
@@ -351,6 +366,8 @@ int ucc2_game_load(void **out_xbe, size_t *out_size, const char **game)
             check_only = s_quiet = 1;
     }
     LocalFree(argv);
+    if (check_only)
+        printf("progress 0 Checking your copy of the game\n");
 
     /* Named for this start: it is that or nothing. */
     if (arg[0] || (env && *env)) {

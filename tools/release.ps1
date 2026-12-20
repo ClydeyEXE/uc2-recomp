@@ -2,9 +2,12 @@
 #
 #   powershell -File tools/release.ps1 v0.5.0            build build/release/UC2Recomp-v0.5.0-Windows-x64.zip (+ .sha256)
 #   powershell -File tools/release.ps1 v0.5.0 -Upload    also make a draft GitHub release with both files attached
+#   powershell -File tools/release.ps1 v0.5.0 -Schema <file>   also validate recomplauncher.json against a downloaded
+#                                                        copy of RecompLauncher's schema (needs Python's jsonschema)
 #
 # The zip holds what a player needs: the exe, README, LICENSE, the licence notices for the toolkit (MIT, with xemu
-# parts under LGPL-2.1-or-later) and for tools/xboxkrnl.exe.def (CC0), and recomplauncher.json when it exists.
+# parts under LGPL-2.1-or-later) and for tools/xboxkrnl.exe.def (CC0), and recomplauncher.json, RecompLauncher's
+# manifest (#45), which the launcher reads from the top of the zip; check_release.py checks it too.
 # Before zipping, tools/check_release.py checks every file for the local default.xbe's certificate keys and for
 # copies of disc files, and that the exe needs no Visual C++ runtime DLL, so a release machine needs assets/ as setup
 # left it. The exe checks the player's disc against the default.xbe it was built from (tools/xbe_digests.cmake), so
@@ -12,7 +15,8 @@
 # on a machine that has built it; build at the release tag first, so the exe reports the same version.
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Version,
-    [switch]$Upload
+    [switch]$Upload,
+    [string]$Schema
 )
 $ErrorActionPreference = "Stop"
 
@@ -49,11 +53,7 @@ $files = [ordered]@{
     "third_party\xboxrecomp\LICENSE"   = "licenses\xboxrecomp-LICENSE.txt"
     "third_party\xboxrecomp\NOTICE"    = "licenses\xboxrecomp-NOTICE.txt"
     "third_party\xboxrecomp\LICENSES\LGPL-2.1.txt" = "licenses\LGPL-2.1.txt"
-}
-if (Test-Path (Join-Path $repo "recomplauncher.json")) {
-    $files["recomplauncher.json"] = "recomplauncher.json"
-} else {
-    Write-Warning "no recomplauncher.json yet (#45): the zip goes without it"
+    "recomplauncher.json"              = "recomplauncher.json"
 }
 foreach ($src in $files.Keys) {
     $rel = $src.Replace('\', '/')
@@ -98,7 +98,9 @@ foreach ($src in $files.Keys) {
 }
 [IO.File]::WriteAllText((Join-Path $stage "NOTICES.txt"), $notice.Replace("`r`n", "`n").Replace("`n", "`r`n"))
 
-& python -I (Join-Path $PSScriptRoot "check_release.py") $stage
+$checkArgs = @($stage)
+if ($Schema) { $checkArgs += @("--schema", (Resolve-Path $Schema).Path) }
+& python -I (Join-Path $PSScriptRoot "check_release.py") @checkArgs
 if ($LASTEXITCODE -ne 0) {
     Remove-Item -Recurse -Force $stage
     Fail "the staged files failed the check; nothing was zipped"

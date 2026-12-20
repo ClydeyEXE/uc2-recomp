@@ -1504,6 +1504,26 @@ index e92e47c..1751932 100644
          fprintf(stderr, "  [KERNEL] guest threads on one host core (cpu %d),"
                          " as on the console (RECOMP_GUEST_CPUS=%s)\n",
                  core, getenv("RECOMP_GUEST_CPUS"));
+diff --git a/src/kernel/kernel_thunks.c b/src/kernel/kernel_thunks.c
+index 412bbf7..a84c119 100644
+--- a/src/kernel/kernel_thunks.c
++++ b/src/kernel/kernel_thunks.c
+@@ -402,8 +402,13 @@ void xbox_kernel_init(void)
+     InitializeCriticalSection(&g_log_cs);
+     g_log_cs_init = TRUE;
+ 
+-    /* Try to open log file, fall back to stderr */
+-    g_log_file = fopen("xbox_kernel.log", "w");
++    /* Try to open log file, fall back to stderr. XBOX_KERNEL_LOG=<path> puts it
++     * somewhere other than the current folder (a game under a launcher that
++     * allows writes only in its own folders). */
++    {
++        const char* log_path = getenv("XBOX_KERNEL_LOG");
++        g_log_file = fopen(log_path && *log_path ? log_path : "xbox_kernel.log", "w");
++    }
+ 
+     /* Set log level from environment variable if present */
+     const char* log_env = getenv("XBOX_LOG_LEVEL");
 diff --git a/src/kernel/kernel_xdvdfs.c b/src/kernel/kernel_xdvdfs.c
 new file mode 100644
 index 0000000..3df7ac9

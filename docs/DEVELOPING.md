@@ -241,7 +241,9 @@ CI cannot build the game, so release zips are made on a machine that has built i
 2. Build at the tag (`tools/build.cmd`), so the exe reports that version.
 3. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
    `.sha256`. It holds the exe, README, LICENSE, `NOTICES.txt`, the toolkit's licences, and `recomplauncher.json`
-   once that exists. Before zipping, `tools/check_release.py` refuses any file holding a certificate key from your
+   (RecompLauncher's manifest, #45; the release refuses to go without it, and `check_release.py` checks it).
+   `-Schema <file>` also validates it against a downloaded copy of the launcher's schema
+   (https://recomplauncher.com/schema/recomplauncher.json; needs `python -m pip install jsonschema`). Before zipping, `tools/check_release.py` refuses any file holding a certificate key from your
    `assets/default.xbe`, any copy of a file from `assets/`, and any binary but the exe; it needs `assets/` as setup
    left it.
 4. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.

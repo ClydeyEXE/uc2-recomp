@@ -61,9 +61,9 @@ Everything the game keeps is in its data folder (`src/data_dir.c`): saves (`UDAT
 and caches the runtime makes, the settings file, and the shader caches (`vsh`, `psh`). The folder is, first match
 wins: `RECOMPLAUNCHER_DATA` when RecompLauncher sets it; `data` beside the exe when a file named `portable.txt` is
 there (portable mode; if that folder can't be made, the normal one is used); else `%LOCALAPPDATA%\uc2-recomp`. The
-log's `[DATA] data folder:` line names it and why. The first start with the launcher's folder or the portable one
-missing or empty copies this title's saves, settings and shader caches from `%LOCALAPPDATA%\uc2-recomp` (or
-`\xboxrecomp`) and writes nothing under `LOCALAPPDATA`. `%LOCALAPPDATA%\uc2-recomp` follows `LOCALAPPDATA`, so a run
+log's `[DATA] data folder:` line names it and why. The first start with the portable folder missing or empty copies
+this title's saves, settings and shader caches from `%LOCALAPPDATA%\uc2-recomp` (or `\xboxrecomp`). The launcher's
+folder starts empty, as RecompLauncher's rules ask (#45). Neither writes anything under `LOCALAPPDATA`. `%LOCALAPPDATA%\uc2-recomp` follows `LOCALAPPDATA`, so a run
 with it set elsewhere starts from a clean profile. Builds before 0.5 used the shared
 `%LOCALAPPDATA%\xboxrecomp`; when the new folder is missing, the first start copies this title's `UDATA\4d570021`,
 `TDATA\4d570021`, `ucc2_video.ini`, `vsh` and `psh` from there (the log's `[DATA]` lines list them) and changes
@@ -86,14 +86,20 @@ or two folders up from it, and last a file picker (`src/game_disc.c`). Whichever
 the one the exe was built from: the build writes that XBE's title ID and section digests into the exe
 (`tools/xbe_digests.cmake`, from `assets/default.xbe`), and the game refuses another game, another release or a
 modified copy with a dialog and exit code 3 (2 when there is no game). `--check-game` only checks, with no dialog,
-and exits 0 when it passes. The log's `[GAME]` line says which copy was used and where it came from. A build with no
+and exits 0 when it passes. It also prints RecompLauncher's setup-step lines on stdout (`progress 0 ...`, then
+`progress 1 ...` or `wrong-input game <reason>`): `recomplauncher.json` runs it as its `prepare` step, so a wrong copy
+is refused with that reason on the setup screen. The log's `[GAME]` line says which copy was used and where it came from. A build with no
 `assets/default.xbe` skips the check.
 
 The first line of the log is the version: `git describe` at build time, with `-modified` if tracked files had changes,
 or for a source zip, `tools/version.txt`, which git fills in as it makes the zip.
 
 Started with no `RECOMP_` variable set at all (double-clicked, or from a launcher), the exe uses `play.ps1`'s settings
-and logs to `play_log.txt` beside itself (`player_defaults` in `src/main.c`). Any `RECOMP_` variable other than
+and logs to `play_log.txt` beside itself (`player_defaults` in `src/main.c`); under RecompLauncher
+(`RECOMPLAUNCHER_DATA` set) the log is `logs\play_log.log` in the data folder, the folder the launcher sends with a
+crash report, and the toolkit's `xbox_kernel.log` goes there too (`XBOX_KERNEL_LOG=<file>` moves it in any start;
+otherwise it is written in the current folder). Both stay where a start's own `RECOMP_LOG` or `XBOX_KERNEL_LOG` puts
+them, and the launcher's places apply whether or not other `RECOMP_` variables are set. Any `RECOMP_` variable other than
 `RECOMP_GAME_ISO` turns that off, so the scripts and a run by hand get exactly what they set, and then these settings
 are required:
 

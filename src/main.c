@@ -88,13 +88,52 @@ extern ptrdiff_t g_xbox_mem_offset;
  */
 #define YOUR_GAME_ENTRY_POINT   0x0026867F  /* XBE entry point VA */
 
+/* Under RecompLauncher (RECOMPLAUNCHER_DATA set), the log and the toolkit's
+ * xbox_kernel.log go to logs\ in the launcher's data folder: it allows writes
+ * only in the game's folder and that one, replaces the files beside the exe on
+ * each update, and sends the newest .log in its logs folder with a crash report
+ * (recomplauncher.json, #45). Either is left alone if the start already set it
+ * (RECOMP_LOG, XBOX_KERNEL_LOG). The folder comes straight from the variable
+ * rather than from ucc2_data_dir(), which logs the folder it chose before the
+ * log is open. Returns 1 under the launcher. */
+static int launcher_logs(void)
+{
+    WCHAR dir[MAX_PATH], shortp[MAX_PATH];
+    char log[MAX_PATH * 3], path[MAX_PATH * 3];
+    BOOL lossy = FALSE;
+    DWORD n = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", dir, MAX_PATH);
+
+    if (!n || n >= MAX_PATH - 8)
+        return 0;
+    CreateDirectoryW(dir, NULL);        /* the launcher makes it; in case */
+    wcscat_s(dir, MAX_PATH, L"\\logs");
+    CreateDirectoryW(dir, NULL);
+    /* fopen takes the ANSI code page; a folder it cannot spell gets its short name. */
+    if (!WideCharToMultiByte(CP_ACP, 0, dir, -1, log, sizeof log - 32, NULL, &lossy) || lossy)
+        if (!GetShortPathNameW(dir, shortp, MAX_PATH) ||
+            !WideCharToMultiByte(CP_ACP, 0, shortp, -1, log, sizeof log - 32, NULL, NULL))
+            return 1;
+    if (!getenv("XBOX_KERNEL_LOG")) {
+        _snprintf(path, sizeof path, "%s\\xbox_kernel.log", log);
+        path[sizeof path - 1] = 0;
+        _putenv_s("XBOX_KERNEL_LOG", path);
+    }
+    if (!getenv("RECOMP_LOG")) {
+        _snprintf(path, sizeof path, "%s\\play_log.log", log);
+        path[sizeof path - 1] = 0;
+        _putenv_s("RECOMP_LOG", path);
+    }
+    return 1;
+}
+
 /* The settings a player's start runs with, the same as tools/play.ps1's. A
  * prebuilt exe is started bare (double-clicked, or by a launcher), and the
  * runtime's defaults are its bring-up ones: no sound, no pad, no window. So when
  * no RECOMP_ variable is set at all, these are; a start that sets any (play.ps1,
  * the scripted runs, a developer) is left exactly as it asked. RECOMP_GAME_ISO
  * only says where the game is, so it does not count. The log goes beside the
- * exe as play_log.txt, or to the data folder if that is not writable. */
+ * exe as play_log.txt, or to the data folder if that is not writable; under
+ * RecompLauncher, launcher_logs() places it. */
 static void player_defaults(void)
 {
     static const char *const defaults[][2] = {
@@ -111,12 +150,15 @@ static void player_defaults(void)
     for (e = env; e && *e; e += wcslen(e) + 1)
         if (_wcsnicmp(e, L"RECOMP_", 7) == 0 && _wcsnicmp(e, L"RECOMP_GAME_ISO=", 16) != 0) {
             FreeEnvironmentStringsW(env);
+            launcher_logs();
             return;
         }
     if (env)
         FreeEnvironmentStringsW(env);
     for (i = 0; i < sizeof defaults / sizeof defaults[0]; i++)
         _putenv_s(defaults[i][0], defaults[i][1]);
+    if (launcher_logs())
+        return;
     log[0] = 0;
     if (GetModuleFileNameW(NULL, exe, MAX_PATH) && (slash = wcsrchr(exe, L'\\'))) {
         wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"play_log.txt");
