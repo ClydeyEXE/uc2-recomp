@@ -96,6 +96,14 @@ extern ptrdiff_t g_xbox_mem_offset;
  * (RECOMP_LOG, XBOX_KERNEL_LOG). The folder comes straight from the variable
  * rather than from ucc2_data_dir(), which logs the folder it chose before the
  * log is open. Returns 1 under the launcher. */
+/* --check-game (the launcher's setup step) logs to check_game.txt rather than
+ * the play log, so setting up again keeps the last game's log, the one a crash
+ * report needs; .txt, so the launcher never takes it for the newest .log. */
+static const char *log_name(const char *play)
+{
+    return wcsstr(GetCommandLineW(), L"--check-game") ? "check_game.txt" : play;
+}
+
 static int launcher_logs(void)
 {
     WCHAR dir[MAX_PATH], shortp[MAX_PATH];
@@ -119,7 +127,7 @@ static int launcher_logs(void)
         _putenv_s("XBOX_KERNEL_LOG", path);
     }
     if (!getenv("RECOMP_LOG")) {
-        _snprintf(path, sizeof path, "%s\\play_log.log", log);
+        _snprintf(path, sizeof path, "%s\\%s", log, log_name("play_log.log"));
         path[sizeof path - 1] = 0;
         _putenv_s("RECOMP_LOG", path);
     }
@@ -161,14 +169,14 @@ static void player_defaults(void)
         return;
     log[0] = 0;
     if (GetModuleFileNameW(NULL, exe, MAX_PATH) && (slash = wcsrchr(exe, L'\\'))) {
-        wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"play_log.txt");
+        swprintf_s(slash + 1, MAX_PATH - (slash + 1 - exe), L"%hs", log_name("play_log.txt"));
         if ((f = _wfopen(exe, L"a")) != NULL) {
             fclose(f);
             WideCharToMultiByte(CP_ACP, 0, exe, -1, log, sizeof log, NULL, NULL);
         }
     }
     if (!log[0])
-        ucc2_data_path(log, sizeof log, "play_log.txt");
+        ucc2_data_path(log, sizeof log, log_name("play_log.txt"));
     if (log[0])
         _putenv_s("RECOMP_LOG", log);
 }

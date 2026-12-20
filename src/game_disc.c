@@ -213,9 +213,9 @@ static void report(enum check r, const char *path, const char *from, uint32_t ti
         snprintf(line, sizeof line, "Cannot read that disc image or folder.");
         break;
     case CHECK_NOT_XBE:
-        snprintf(what, sizeof what, "%s\n\nis not an Xbox game: it has no default.xbe. Choose a disc image (.iso) "
+        snprintf(what, sizeof what, "%s\n\nis not an Xbox game: it has no valid default.xbe. Choose a disc image (.iso) "
                  "of Unreal Championship 2, or the default.xbe in a folder extracted from one.", path);
-        snprintf(line, sizeof line, "That is not an Xbox game: it has no default.xbe. Choose your Unreal "
+        snprintf(line, sizeof line, "That is not an Xbox game: it has no valid default.xbe. Choose your Unreal "
                  "Championship 2 disc image (.iso) or a folder extracted from it.");
         break;
     case CHECK_NOT_UC2:
@@ -242,7 +242,7 @@ static void report(enum check r, const char *path, const char *from, uint32_t ti
         return;
     }
     fprintf(stderr, "[GAME] %s (from %s): %s\n", path, from, r == CHECK_MISSING ? "not found" :
-            r == CHECK_NOT_XBE ? "no default.xbe" : r == CHECK_NOT_UC2 ? "another game" :
+            r == CHECK_NOT_XBE ? "no valid default.xbe" : r == CHECK_NOT_UC2 ? "another game" :
             r == CHECK_OTHER_RELEASE ? "another release or patched" : "modified or damaged");
     if (s_quiet) {
         printf("wrong-input game %s\n", line);
