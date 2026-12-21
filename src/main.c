@@ -38,6 +38,7 @@
 #include <math.h>
 
 #include "data_dir.h"
+#include "play_log.h"
 #include "game_disc.h"
 
 /* xboxrecomp runtime headers */
@@ -99,9 +100,12 @@ extern ptrdiff_t g_xbox_mem_offset;
 /* --check-game (the launcher's setup step) logs to check_game.txt rather than
  * the play log, so setting up again keeps the last game's log, the one a crash
  * report needs; .txt, so the launcher never takes it for the newest .log. */
+static int managed_play_log;
+
 static const char *log_name(const char *play)
 {
-    return wcsstr(GetCommandLineW(), L"--check-game") ? "check_game.txt" : play;
+    managed_play_log = !wcsstr(GetCommandLineW(), L"--check-game");
+    return managed_play_log ? play : "check_game.txt";
 }
 
 static int launcher_logs(void)
@@ -468,11 +472,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     /* RECOMP_LOG=<file>: the log goes straight to a file. Redirecting through
      * PowerShell puts a slowly drained pipe under every line. */
-    {
-        const char *log = getenv("RECOMP_LOG");
-        if (log && *log)
-            freopen(log, "w", stderr);
-    }
+    open_play_log(managed_play_log);
 
     /* Unbuffered output for immediate visibility during debugging */
     setvbuf(stdout, NULL, _IONBF, 0);

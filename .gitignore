@@ -44,3 +44,7 @@ CLAUDE.local.md
 # Scripted match logs (tools/run_match.ps1 -Log)
 run*.txt
 *.log
+
+# Previous play sessions
+play_log.txt.??.txt
+play_log.log.??.txt
