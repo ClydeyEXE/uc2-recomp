@@ -1,0 +1,784 @@
+diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
+index a9ad5ad..b13698d 100644
+--- a/runtime/app/game_code.cpp
++++ b/runtime/app/game_code.cpp
+@@ -664,6 +664,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+                 CloseWindowWith(hwnd, false);  // failed or stopped; ready stays up for the player's pick
+                 return 0;
+             }
++            if (std::getenv("UC_PAD")) {  // scripted runs start at once
++                CloseWindowWith(hwnd, true);
++                return 0;
++            }
+             g_compiler_bytes = CompilerBytes();
+             FlashWindow(hwnd, TRUE);
+             return 0;
+diff --git a/runtime/audio/xaudio2.cpp b/runtime/audio/xaudio2.cpp
+index 97b6437..be22e7d 100644
+--- a/runtime/audio/xaudio2.cpp
++++ b/runtime/audio/xaudio2.cpp
+@@ -1,3 +1,5 @@
++#include <cstdio>
++#include <cstdlib>
+ // mixer output through XAudio2
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+@@ -218,6 +220,11 @@ void Pump(Output& out, const std::function<void(float*, uint32_t)>& render) {
+         }
+         float* b = &bufs[(n % kSlots) * kFrames * kChannels];
+         render(b, kFrames);
++        {  // UC2: the mix as 6 channel float samples
++            static const char* path = std::getenv("UC_AUDIO");
++            static FILE* f = path ? std::fopen(path, "wb") : nullptr;
++            if (f) { std::fwrite(b, sizeof(float), kFrames * kChannels, f); std::fflush(f); }
++        }
+         XAUDIO2_BUFFER xb{};
+         xb.AudioBytes = kFrames * kChannels * sizeof(float);
+         xb.pAudioData = reinterpret_cast<const BYTE*>(b);
+diff --git a/runtime/core/log.h b/runtime/core/log.h
+index ea8516c..876bed3 100644
+--- a/runtime/core/log.h
++++ b/runtime/core/log.h
+@@ -1,4 +1,5 @@
+ #pragma once
++#include <cstdlib>
+ #include <atomic>
+ #include <cstdarg>
+ #include <cstdint>
+@@ -16,7 +17,7 @@ void Flush();
+ const std::string& Path();
+ 
+ #ifdef NDEBUG
+-inline constexpr bool kVerbose = false;
++inline const bool kVerbose = std::getenv("UC_LOG") != nullptr;
+ #else
+ inline constexpr bool kVerbose = true;
+ #endif
+diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
+index a8851e5..f381fd9 100644
+--- a/runtime/gpu/backend_common.cpp
++++ b/runtime/gpu/backend_common.cpp
+@@ -267,6 +267,23 @@ DXGI_FORMAT HostFormat(Host h) {
+ uint8_t ShadowDepthKind(uint32_t format) { return format == kFmtD16 || format == kFmtLinD16 ? 2 : 1; }
+ 
+ // bytes per row of a 32 bit surface in guest memory, rounded to 64
++void PresentMark() {
++    static const char* path = std::getenv("UC_FRAMES");
++    if (!path) return;
++    static FILE* f = std::fopen(path, "wb");
++    static LARGE_INTEGER last{}, freq{};
++    LARGE_INTEGER now;
++    QueryPerformanceCounter(&now);
++    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
++    if (f && last.QuadPart) {
++        double rec[2] = {double(now.QuadPart) / double(freq.QuadPart), 1000.0 * double(now.QuadPart - last.QuadPart) / double(freq.QuadPart)};
++        std::fwrite(rec, 8, 2, f);
++        static double flushed = 0;
++        if (rec[0] - flushed > 0.5) { std::fflush(f); flushed = rec[0]; }
++    }
++    last = now;
++}
++
+ uint32_t GuestPitch(uint32_t width) { return (width * 4 + 63) & ~63u; }
+ 
+ uint64_t MemSig(uint32_t data, uint32_t total) {
+diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
+index 2828eac..080e443 100644
+--- a/runtime/gpu/backend_common.h
++++ b/runtime/gpu/backend_common.h
+@@ -245,6 +245,7 @@ void Color(uint32_t argb, float* o);
+ uint32_t CmpFunc(uint32_t v);
+ DXGI_FORMAT HostFormat(Host h);
+ uint8_t ShadowDepthKind(uint32_t format);
++void PresentMark();  // UC2: UC_FRAMES, the time of each Present call and since the last
+ uint32_t GuestPitch(uint32_t width);
+ uint32_t SimpleState(const State& s, uint32_t method);
+ TexKind TextureKind(const TextureDesc& d);
+diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
+index 1c8b616..e59cb80 100644
+--- a/runtime/gpu/d3d11.cpp
++++ b/runtime/gpu/d3d11.cpp
+@@ -810,6 +810,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+     g_perf.targets++;
+     t.data = data;
+     t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
++    // UC2: a one-byte surface is a quarter of that, and what follows it is another surface's
++    TextureDesc td8;
++    if (!depth && Describe(s.header, td8) && (td8.format == 0x13 || td8.format == 0)) t.bytes = td8.pitch ? td8.pitch * gh : gw * gh;
++    LOG_FIRST(40, "uc: target %08X %ux%u bytes %X", data, gw, gh, t.bytes);
+     t.epoch = DirtyEpoch(data);
+     t.sig = MemSig(data, t.bytes);
+     auto& ref = targets_[key] = std::move(t);
+@@ -876,6 +880,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
+ // CPU pixels of a color surface into its host target, scaled
+ void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
+     g_perf.rtups++;
++    LOG_FIRST(60, "uc: upload target %08X %ux%u drawn %d", t.data, t.gw, t.gh, t.drawn);
+     TextureDesc d;
+     if (!Describe(s.header, d) || Format(d.format).depth) return;
+     std::vector<uint8_t> px;
+@@ -1553,6 +1558,46 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     uint32_t query = BeginCountedDraw(s);
+     DrawGeometry(a);
+     EndCountedDraw(query);
++    if (cap_.file && (mem::VirtualFromPhysical(s.rt.data) == 0x83510000 || mem::VirtualFromPhysical(s.rt.data) == 0x83E71000)) {  // UC2 debugging
++        D3D11_RECT r{}; UINT nr = 1; ctx_->RSGetScissorRects(&nr, &r);
++        fprintf(cap_.file, "\n     uc scissor %ld %ld %ld %ld bufs %u verts %u idx %u", r.left, r.top, r.right, r.bottom,
++                a.buffer_count, a.vertex_count, a.index_count);
++        for (int e = 0; e < 16; e++) {
++            if (!(a.regs >> e & 1)) continue;
++            const VertexElement& el = a.elements[e];
++            const VertexBuffer& vb = a.buffers[el.buffer];
++            for (uint32_t v = 0; v < a.vertex_count && v < 4; v++) {
++                float f[4]{};
++                std::memcpy(f, vb.src + v * vb.stride + el.offset, 16);
++                fprintf(cap_.file, "\n     uc v%d[%u] fmt %d %g %g %g %g", e, v, int(el.format), f[0], f[1], f[2], f[3]);
++            }
++        }
++        for (int i = 0; i < 4; i++) fprintf(cap_.file, "\n     uc t%d srv %p levels %u k %g wide %g", i, (void*)stages.srv[i], stages.levels[i], stages.k[i], stages.wide[i]);
++        ID3D11ShaderResourceView* now[4]{}; ctx_->PSGetShaderResources(0, 4, now);
++        for (int i = 0; i < 4; i++) { fprintf(cap_.file, " bound %p", (void*)now[i]); if (now[i]) now[i]->Release(); }
++        char name[32];
++        snprintf(name, sizeof(name), "uc_%04u", cap_.i);
++        {
++            D3D11_QUERY_DESC qd{D3D11_QUERY_PIPELINE_STATISTICS, 0};
++            ComPtr<ID3D11Query> q; dev_->CreateQuery(&qd, &q);
++            float mag[4] = {1, 0, 1, 1}, bf[4]; UINT sm, sr;
++            ComPtr<ID3D11BlendState> bs; ctx_->OMGetBlendState(&bs, bf, &sm);
++            ComPtr<ID3D11RasterizerState> rs; ctx_->RSGetState(&rs); D3D11_RASTERIZER_DESC rd{}; if (rs) rs->GetDesc(&rd);
++            D3D11_BLEND_DESC bd{}; if (bs) bs->GetDesc(&bd);
++            ComPtr<ID3D11DepthStencilState> ds; ctx_->OMGetDepthStencilState(&ds, &sr); D3D11_DEPTH_STENCIL_DESC dd{}; if (ds) ds->GetDesc(&dd);
++            ID3D11RenderTargetView* rt1 = nullptr; ctx_->OMGetRenderTargets(1, &rt1, nullptr);
++            ctx_->ClearRenderTargetView(bound_rt_->rtv.Get(), mag);
++            ctx_->Begin(q.Get()); DrawGeometry(a); ctx_->End(q.Get());
++            D3D11_QUERY_DATA_PIPELINE_STATISTICS st{};
++            while (ctx_->GetData(q.Get(), &st, sizeof(st), 0) == S_FALSE) {}
++            fprintf(cap_.file, "\n     uc stats vs %llu cprim %llu ps %llu rtv %p/%p mask %X bias %d %g %g cull %d zen %d sten %d sm %X", st.VSInvocations, st.CPrimitives,
++                    st.PSInvocations, (void*)rt1, (void*)bound_rt_->rtv.Get(), bd.RenderTarget[0].RenderTargetWriteMask, rd.DepthBias, rd.SlopeScaledDepthBias, rd.DepthBiasClamp, int(rd.CullMode), dd.DepthEnable, dd.StencilEnable, sm);
++            if (rt1) rt1->Release();
++        }
++        CapSave(*bound_rt_, name);
++        if (stages.srv[0]) CapSave(stages.srv[0], 256, 256, 1, (std::string(name) + "_src").c_str()); fprintf(cap_.file, " zparams %.10g %.10g %.10g %.10g", c.zparams[0], c.zparams[1], c.zparams[2], c.zparams[3]);
++        bound_rt_ = bound_ds_ = nullptr;
++    }
+ }
+ 
+ void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
+@@ -2019,6 +2064,7 @@ void D3D11Backend::Present(const Surface& front) {
+     DrawFrame(t);
+     bool vsync = app::Get().vsync;
+     auto perf_swap = PerfClock::now();
++    PresentMark();
+     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+     g_perf.swap += PerfMs(perf_swap);
+     // a flip model present unbinds the back buffer
+diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
+index 8ed3bef..03cec92 100644
+--- a/runtime/gpu/d3d12.cpp
++++ b/runtime/gpu/d3d12.cpp
+@@ -2656,6 +2656,7 @@ void D3D12Backend::Present(const Surface& front) {
+     DeliverReports();
+     bool vsync = app::Get().vsync;
+     auto perf_swap = PerfClock::now();
++    PresentMark();
+     swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
+     g_perf.swap += PerfMs(perf_swap);
+ 
+diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
+index e8c5f0a..c5f299f 100644
+--- a/runtime/gpu/shaders.cpp
++++ b/runtime/gpu/shaders.cpp
+@@ -1098,7 +1098,10 @@ namespace {
+ // already rounded away; a z buffer's is 1 - z, given as w - z. zparams.z is the polygon offset in the units of each,
+ // zparams.w the share of its own depth a pixel moves toward the camera
+ const char* kReversedClipHlsl = R"(float ReversedClip(float wz, float w) {
++    bool inside = w > 0 && wz <= w * 1.000001;
+     float z = zparams.x != 0 ? zparams.x * (zparams.y - (w + zparams.z)) : wz - zparams.z * w;
++    // the console offsets depth after clipping: an offset never clips what was inside the near plane
++    if (zparams.x == 0 && inside) z = min(z, w);
+     return z * (1 + zparams.w);
+ }
+ )";
+diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
+index d91fd4d..54a412b 100644
+--- a/runtime/gpu/vulkan.cpp
++++ b/runtime/gpu/vulkan.cpp
+@@ -3098,6 +3098,7 @@ void VulkanBackend::PresentImage(uint32_t index) {
+     pi.swapchainCount = 1;
+     pi.pSwapchains = &swapchain_;
+     pi.pImageIndices = &index;
++    PresentMark();
+     VkResult r = vkQueuePresentKHR(queue_, &pi);
+     if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) swap_stale_ = true;
+     if (r == VK_ERROR_DEVICE_LOST) lost_ = true;
+diff --git a/runtime/kernel/boot.cpp b/runtime/kernel/boot.cpp
+index 593c5cf..bd6ee80 100644
+--- a/runtime/kernel/boot.cpp
++++ b/runtime/kernel/boot.cpp
+@@ -143,6 +143,14 @@ bool Boot(std::vector<uint8_t> xbe, const std::string& xbe_name, const std::stri
+         LoadPersistedDisplay();
+     }
+     std::remove(PersistFile().c_str());
++    if (const char* line = std::getenv("UC_CMDLINE")) {  // a launch with a command line, as another title would do it
++        uint32_t page = mem::AllocContiguous(0x1000, 0, 0xFFFFFFFF, 0x1000);
++        std::memset(HostPtr(page), 0, 0x1000);
++        W32(page, 3);
++        std::strncpy(static_cast<char*>(HostPtr(page + 0x400)), line, 0xBFF);
++        W32(g_launch_data_page_va, page);
++        LOGI("boot: command line %s", line);
++    }
+ 
+     uint32_t tls = 0;
+     if (img.tls_addr) tls = ((img.tls.data_end - img.tls.data_start + img.tls.zero_fill + 15) & ~15u) + 4;
+diff --git a/runtime/kernel/xboxkrnl.cpp b/runtime/kernel/xboxkrnl.cpp
+index 3b24d51..7dbd492 100644
+--- a/runtime/kernel/xboxkrnl.cpp
++++ b/runtime/kernel/xboxkrnl.cpp
+@@ -1034,7 +1034,18 @@ namespace {
+ constexpr uint32_t kContextBytes = 0x400, kUnwinding = 2, kExitUnwind = 4, kContinueExecution = 0;
+ 
+ uint32_t CallHandler(X86Context& ctx, uint32_t rec, uint32_t frame, uint32_t scratch) {
+-    return CallGuest(ctx, R32(frame + 4), {rec, frame, scratch, scratch + kContextBytes - 8});
++    // As NT's dispatcher does, a record of its own heads the chain while a handler runs: the CRT's catch saves it,
++    // relinks it to the catching frame after RtlUnwind and drops it at the continuation. Without it a throw caught in
++    // the frame that threw links that frame to itself. Its handler is 0, the walks below pass over it.
++    ctx.esp -= 8;
++    uint32_t nested = ctx.esp;
++    W32(nested, R32(ctx.fs_base));
++    W32(nested + 4, 0);
++    W32(ctx.fs_base, nested);
++    uint32_t r = CallGuest(ctx, R32(frame + 4), {rec, frame, scratch, scratch + kContextBytes - 8});
++    W32(ctx.fs_base, R32(nested));
++    ctx.esp = nested + 8;
++    return r;
+ }
+ }  // namespace
+ 
+@@ -1055,6 +1066,7 @@ KERNEL_EXPORT(302, RtlRaiseException, 1) {
+     uint32_t scratch = ctx.esp;
+     std::memset(HostPtr(scratch), 0, kContextBytes);
+     for (uint32_t frame = R32(ctx.fs_base); frame && frame != 0xFFFFFFFF; frame = R32(frame)) {
++        if (!R32(frame + 4)) continue;
+         if (CallHandler(ctx, rec, frame, scratch) == kContinueExecution) {
+             ctx.esp = esp;
+             return 0;
+@@ -1082,7 +1094,7 @@ KERNEL_EXPORT(312, RtlUnwind, 4) {
+     }
+     W32(rec + 4, R32(rec + 4) | kUnwinding | (target ? 0 : kExitUnwind));
+     for (uint32_t frame = R32(ctx.fs_base); frame && frame != 0xFFFFFFFF && frame != target; frame = R32(ctx.fs_base)) {
+-        CallHandler(ctx, rec, frame, scratch);
++        if (R32(frame + 4)) CallHandler(ctx, rec, frame, scratch);
+         W32(ctx.fs_base, R32(frame));
+     }
+     ctx.esp = esp;
+diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
+index 470aa49..ecdeee8 100644
+--- a/runtime/xdk/d3d8.cpp
++++ b/runtime/xdk/d3d8.cpp
+@@ -305,6 +305,10 @@ void SyncDeferred() {
+         uint32_t g = GuestRs(i);
+         if (g != kNoState) g_state.rs[i] = R32(kRenderState + g * 4);
+     }
++    for (uint32_t i = gpu::kRsComplexFirst; i < gpu::kRsMax; i++) {
++        uint32_t g = GuestRs(i);
++        if (g != kNoState) g_state.rs[i] = R32(kRenderState + g * 4);
++    }
+     for (uint32_t s = 0; s < 4; s++) {
+         uint32_t stage = kTextureState + s * kStageStates * 4;
+         for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(stage + GuestTss(i) * 4);
+@@ -615,9 +619,9 @@ HLE_STDCALL(D3DDevice_MakeSpace, 0) {
+     return ScratchPush();
+ }
+ HLE_STDCALL(D3D_MakeRequestedSpace, 2) {
+-    LOG_FIRST(16, "d3d: MakeRequestedSpace from %08X", R32(ctx.esp));
++    LOG_FIRST(16, "d3d: MakeRequestedSpace %u, %u from %08X", a[0], a[1], R32(ctx.esp));
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+-    return ScratchPush();
++    return ScratchPush(std::max(a[0], a[1]) + 0x1000);
+ }
+ 
+ HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
+@@ -668,6 +672,7 @@ HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
+ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
+     uint8_t ramp[768];
+     std::memcpy(ramp, HostPtr(a[1]), 768);
++    LOG_FIRST(8, "d3d: SetGammaRamp from %08X: 16>%u 64>%u 128>%u 192>%u 255>%u", R32(ctx.esp), ramp[16], ramp[64], ramp[128], ramp[192], ramp[255]);
+     if (XDK_CDevice_GammaRamps != xdk::kUnknown)
+         for (uint32_t slot = 0; slot < 2; slot++)
+             std::memcpy(HostPtr(kDevice + XDK_CDevice_GammaRamps + slot * sizeof(ramp)), ramp, sizeof(ramp));
+@@ -696,6 +701,7 @@ void ApplyRenderTarget(X86Context& ctx, uint32_t rt, uint32_t zs) {
+ 
+ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t rt = a[0] ? a[0] : Dev(kDevRenderTarget);
+     ApplyRenderTarget(ctx, rt, a[1]);
+     // SetRenderTarget resets the viewport to the whole target, through SetViewport, which drops the scissors
+@@ -710,6 +716,7 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
+ // (rt, zs, flags): the surfaces alone, the viewport stays as it was
+ HLE_STDCALL(D3DDevice_SetRenderTargetFast, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     ApplyRenderTarget(ctx, a[0], a[1]);
+     return 0;
+ }
+@@ -751,18 +758,41 @@ namespace {
+ std::atomic<uint32_t> g_presents{0};
+ }  // namespace
+ 
++static void LogFrameTime() {
++    static const char* path = std::getenv("UC_SWAPS");
++    if (!path) return;
++    static FILE* f = std::fopen(path, "wb");
++    static LARGE_INTEGER last{}, freq{};
++    LARGE_INTEGER now;
++    QueryPerformanceCounter(&now);
++    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
++    if (f && last.QuadPart) {
++        double rec[2] = {double(now.QuadPart) / double(freq.QuadPart), 1000.0 * double(now.QuadPart - last.QuadPart) / double(freq.QuadPart)};
++        std::fwrite(rec, 8, 2, f);
++        static double flushed = 0;
++        if (rec[0] - flushed > 0.5) {
++            std::fflush(f);
++            flushed = rec[0];
++        }
++    }
++    last = now;
++}
++
+ static uint32_t SwapFrame() {
++    LogFrameTime();
+     app::SplashFirstFrame();
+     // handed over from the previous instance: the window opens on the second frame, the first picture with
+     // anything drawn over it right after
+     if (app::HandingOver() && g_presents >= 2) {
+         {
+             std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+             if (g_backend) g_backend->Flush();
+         }
+         app::FinishHandover();
+     }
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     g_presents++;
+     // the kept display is shown until the title presents its own
+     kernel::SetSavedDataAddress(0);
+@@ -771,6 +801,8 @@ static uint32_t SwapFrame() {
+         uint32_t i = Dev(kDevSwapCount) & 1;
+         if (Dev(XDK_CDevice_GammaPending + i * 4) == 1) {
+             SetDev(XDK_CDevice_GammaPending + i * 4, 0);
++            const uint8_t* g = static_cast<const uint8_t*>(HostPtr(kDevice + XDK_CDevice_GammaRamps + i * 0x300));
++            LOG_FIRST(12, "d3d: inlined gamma ramp, swap %u: 0>%u 16>%u 64>%u 128>%u 192>%u 255>%u", Dev(kDevSwapCount), g[0], g[16], g[64], g[128], g[192], g[255]);
+             g_backend->SetGamma(static_cast<const uint8_t*>(HostPtr(kDevice + XDK_CDevice_GammaRamps + i * 0x300)));
+         }
+     }
+@@ -800,6 +832,7 @@ HLE_STDCALL(D3DDevice_Present, 4) {
+ 
+ HLE_STDCALL(D3DDevice_Clear, 6) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     const uint8_t* rects = a[0] && a[1] ? static_cast<const uint8_t*>(HostPtr(a[1])) : nullptr;
+     if (g_backend) g_backend->Clear(g_state, a[0], rects, a[2], a[3], ArgF(a, 4), a[5]);
+     return 0;
+@@ -810,6 +843,7 @@ HLE_STDCALL(D3DDevice_Clear, 6) {
+ HLE_STDCALL(D3DDevice_Reset, 1) {
+     constexpr uint32_t kClearTargetAndZ = 3;
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     ApplyRenderTarget(ctx, g_buffers[1], g_depth);
+     SetFrameBuffers("Reset", a[0]);
+     if (g_backend) g_backend->Clear(g_state, 0, nullptr, kClearTargetAndZ, 0, 1.0f, 0);
+@@ -818,6 +852,7 @@ HLE_STDCALL(D3DDevice_Reset, 1) {
+ 
+ HLE_STDCALL(D3DDevice_CopyRects, 5) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     bool frame = std::find(g_buffers.begin(), g_buffers.end(), a[0]) != g_buffers.end();
+     float kx = frame ? g_ms_x * g_bb_x : 1, ky = frame ? g_ms_y * g_bb_y : 1;
+     if (g_backend) g_backend->Copy(SurfaceOf(a[0]), SurfaceOf(a[3]), a[2], a[1], a[4], kx, ky);
+@@ -826,6 +861,7 @@ HLE_STDCALL(D3DDevice_CopyRects, 5) {
+ 
+ HLE_STDCALL(D3DDevice_SetViewport, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t v = a[0];
+     // null keeps the stored viewport, as the library does
+     if (v) g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
+@@ -836,6 +872,7 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
+ 
+ HLE_STDCALL(D3DDevice_SetScissors, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     g_state.scissor_count = std::min<uint32_t>(a[0], 8);
+     for (uint32_t i = 0; i < g_state.scissor_count * 4; i++) g_state.scissors[i] = R32(a[2] + i * 4);
+     return 0;
+@@ -851,12 +888,14 @@ HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
+ // render states
+ 
+ HLE_FASTCALL(D3DDevice_SetRenderState_Simple, 0) {
++    Walk(Dev(kDevPush));
+     uint32_t method = a[0] & 0x1FFC, value = a[1];
+     SetSimple(method, value);
+     return 0;
+ }
+ 
+ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
++    Walk(Dev(kDevPush));
+     uint32_t guest = a[0], v = a[1], rs = HostRs(guest);
+     if (rs < gpu::kRsDeferredFirst) {
+         uint32_t method = R32(kSimpleEncode + guest * 4) & 0x1FFC;
+@@ -870,6 +909,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
+ 
+ #define COMPLEX_STATE(name, rs)                       \
+     HLE_STDCALL(D3DDevice_SetRenderState_##name, 1) { \
++        Walk(Dev(kDevPush));                          \
+         SetComplex(rs, a[0]);                         \
+         return 0;                                     \
+     }
+@@ -953,6 +993,7 @@ float ProjectionFarW(const float* m) {
+ // their own vertex programs' screen transform
+ HLE_STDCALL(D3DDevice_GetProjectionViewportMatrix, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     const auto& v = g_state.viewport;
+     float hw = v.w * 0.5f;
+     float hh = v.h * 0.5f;
+@@ -986,6 +1027,7 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
+     uint32_t i = a[0], l = a[1];
+     if (i < 8 && l) {
+         std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+         std::memcpy(g_state.lights[i].data(), HostPtr(l), 26 * 4);
+     }
+ }
+@@ -993,6 +1035,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
+     uint32_t i = a[0], on = a[1];
+     if (i < 8) {
+         std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+         g_state.light_enable = on ? g_state.light_enable | 1u << i : g_state.light_enable & ~(1u << i);
+     }
+ }
+@@ -1001,6 +1044,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
+ 
+ HLE_STDCALL(D3DDevice_SetTexture, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t stage = a[0] & 3, tex = a[1];
+     uint32_t old = Dev(kDevTextures + stage * 4);
+     // bound again: the AddRef and Release would cancel out
+@@ -1017,6 +1061,7 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
+ HLE_STDCALL(D3DDevice_SetPalette, 2) {
+     XDK_REQUIRE("d3d", XDK_KEY(CDevice_Palettes));
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t stage = a[0] & 3, pal = a[1];
+     uint32_t old = Dev(kDevPalettes + stage * 4);
+     AddRef(ctx, pal);
+@@ -1030,6 +1075,7 @@ HLE_STDCALL(D3DDevice_SetPalette, 2) {
+ // bound through a header of the stage's own holding the bound texture's fields with the new data and format.
+ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     static uint32_t headers[4];
+     // texture methods from 0x1B00, 0x40 per stage
+     uint32_t stage = (((a[0] & 0x1FFC) - 0x1B00) >> 6) & 3, cur = g_state.textures[stage];
+@@ -1044,6 +1090,7 @@ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
+ 
+ HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t n = a[0] & 15, vb = a[1], stride = a[2];
+     uint32_t old = R32(kStreams + n * kStreamSize + XDK_Stream_Buffer);
+     bool same = vb == old;
+@@ -1058,6 +1105,7 @@ HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
+ HLE_STDCALL(D3DDevice_SetIndices, 2) {
+     XDK_REQUIRE("d3d", XDK_DATA(D3D_IndexData));
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t ib = a[0];
+     uint32_t old = Dev(kDevIndexBuffer);
+     bool same = ib == old;
+@@ -1076,6 +1124,7 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
+ 
+ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t decl = a[0], func = a[1], out = a[2];
+     auto vs = std::make_shared<gpu::VertexShader>();
+     if (decl) {
+@@ -1108,6 +1157,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
+ 
+ HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     auto it = g_vs.find(a[0]);
+     if (it != g_vs.end()) {
+         mem::FreeSystem(a[0] & ~1u);
+@@ -1119,6 +1169,7 @@ HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
+ // (handle, data, size in and out): the program as it was given, the size alone without data or room
+ HLE_STDCALL(D3DDevice_GetVertexShaderFunction, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     auto it = g_vs.find(a[0]);
+     uint32_t words = it == g_vs.end() ? 0 : uint32_t(it->second->program.size());
+     uint32_t need = words ? 4 + words * 4 : 0, room = R32(a[2]);
+@@ -1151,6 +1202,7 @@ void ResetAbsentColours(uint32_t handle, const gpu::VertexShader* vs) {
+ 
+ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     Walk(Dev(kDevPush));  // older pushed program starts first
+     uint32_t h = a[0];
+     g_state.vs_handle = h;
+@@ -1305,6 +1357,7 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
+ // (handle, slot): the program a shader was made with, stored at the slot
+ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     auto it = g_vs.find(a[0]);
+     if (it == g_vs.end()) {
+         LOG_FIRST(8, "d3d: LoadVertexShader with unknown handle %08X", a[0]);
+@@ -1317,6 +1370,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+ // (function, slot)
+ HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     StoreProgram(a[1], FunctionWords(a[0]));
+     return 0;
+ }
+@@ -1324,6 +1378,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
+ // (handle, slot): the program at the slot runs with the handle's inputs; handle 0 only moves the start
+ HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     Walk(Dev(kDevPush));  // older pushed program starts first
+     uint32_t handle = a[0];
+     bool program_bound = (g_state.vs_handle & 1) && g_state.vs;
+@@ -1337,6 +1392,7 @@ HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
+ }
+ HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     g_own_constants = a[0] & 0x10;  // D3DSCM_NORESERVEDCONSTANTS
+     UpdateViewportConstants();
+     return 0;
+@@ -1344,6 +1400,7 @@ HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) {
+ 
+ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     auto ps = std::make_shared<gpu::PixelShader>();
+     std::memcpy(ps->def, HostPtr(a[0]), sizeof(ps->def));
+     uint32_t rec = mem::AllocSystem(16, 16);
+@@ -1355,13 +1412,16 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
+ 
+ HLE_STDCALL(D3DDevice_DeletePixelShader, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     if (g_ps.erase(a[0])) mem::FreeSystem(a[0]);
+     return 0;
+ }
+ 
+ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     g_state.ps = nullptr;
++    if (XDK_CDevice_PixelShader != xdk::kUnknown) SetDev(XDK_CDevice_PixelShader, a[0]);
+     if (!a[0]) return 0;
+     auto it = g_ps.find(a[0]);
+     if (it != g_ps.end()) {
+@@ -1405,6 +1465,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
+ 
+ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t reg = a[0], src = a[1], n = a[2];
+     for (uint32_t i = 0; i < n && reg + i < 16; i++) std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
+     gpu::ApplyPixelConstants(g_state, reg, n);
+@@ -1416,6 +1477,7 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+ 
+ HLE_STDCALL(D3DDevice_DrawVertices, 3) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
+     SyncDeferred();
+     if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
+@@ -1481,6 +1543,7 @@ uint32_t VertexBytes() {
+ uint32_t g_push_begin = 0;
+ }  // namespace
+ 
++static void RunCommands(uint32_t begin, uint32_t end);
+ // Begin/End immediate mode. Titles inline Begin and the vertex data calls, so their commands are read from the scratch buffer.
+ namespace d3d {
+ namespace {
+@@ -1627,19 +1690,9 @@ bool ApplyProgramStart(uint32_t m, uint32_t v) {
+ // are run, constants and program starts are stored, the rest is skipped
+ void Walk(uint32_t end) {
+     if (!g_walk || end < g_walk || end > g_scratch_push + g_scratch_size) return;
+-    for (uint32_t p = g_walk; p + 4 <= end;) {
+-        // count in bits 18 to 28, bit 30 keeps the method for every value
+-        uint32_t head = R32(p), method = head & 0x1FFC, n = (head >> 18) & 0x7FF;
+-        p += 4;
+-        if ((head & 0xA0030003) || n * 4 > end - p) break;  // anything but a method header
+-        for (uint32_t i = 0; i < n; i++, p += 4) {
+-            uint32_t m = head & 0x40000000 ? method : method + i * 4;
+-            uint32_t v = R32(p);
+-            ApplyVisibilityMethod(m, v);
+-            if (!ApplyConstant(m, v) && !ApplyProgramStart(m, v)) ApplyImmediate(m, v);
+-        }
+-    }
++    uint32_t from = g_walk;
+     g_walk = end;
++    if (from != end) ::RunCommands(from, end);
+ }
+ }  // namespace
+ }  // namespace d3d
+@@ -1662,6 +1715,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVerticesUP, 5) {
+ // a primitive between two begin/end writes with its vertices inline or as vertex data, other methods as simple states.
+ HLE_STDCALL(D3DDevice_BeginPush, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     g_push_begin = ScratchPush(a[0] * 4);
+     return g_push_begin;
+ }
+@@ -1675,12 +1729,25 @@ static void DrawInline(uint32_t prim, const std::vector<uint32_t>& vertices) {
+     else LOG_FIRST(8, "d3d: EndPush primitive %u dropped, %u bytes of vertices of %u", prim, bytes, stride);
+ }
+ 
++// a primitive given as elements of the bound streams; the title's recordings are all made at base vertex 0
++static void DrawElements(uint32_t prim, const std::vector<uint16_t>& elements) {
++    if (elements.empty() || !g_backend) return;
++    LOG_FIRST(8, "d3d: pushed primitive %u of %u elements", prim, uint32_t(elements.size()));
++    SyncDeferred();
++    uint32_t base = g_state.base_vertex;
++    g_state.base_vertex = 0;
++    g_backend->Draw(g_state, prim, 0, uint32_t(elements.size()), reinterpret_cast<const uint8_t*>(elements.data()));
++    g_state.base_vertex = base;
++}
++
+ static void RunCommands(uint32_t begin, uint32_t end) {
+     constexpr uint32_t kBeginEnd = 0x17FC, kInlineArray = 0x1818;
+     // vertex array offsets and formats, then index elements and draw arrays up to the inline array
+     constexpr uint32_t kArrayOffsets = 0x1720, kArrayFormatsEnd = 0x17A0, kArrayDraws = 0x1800;
+     static std::vector<uint32_t> vertices;
+-    uint32_t prim = 0;
++    static uint32_t prim = 0;
++    static std::vector<uint16_t> elements;
++    constexpr uint32_t kElement16 = 0x1800, kElement32 = 0x1808, kDrawArrays = 0x1810;
+     for (uint32_t p = begin; begin && p + 4 <= end;) {
+         // count in bits 18 to 28, bit 30 keeps the method for every value
+         uint32_t head = R32(p), method = head & 0x1FFC, n = (head >> 18) & 0x7FF;
+@@ -1695,10 +1762,21 @@ static void RunCommands(uint32_t begin, uint32_t end) {
+             if (m == kInlineArray) {
+                 if (prim) vertices.push_back(v);
+             } else if (m == kBeginEnd) {
+-                if (!v && prim) DrawInline(prim, vertices);
++                if (!v && prim) {
++                    DrawInline(prim, vertices);
++                    DrawElements(prim, elements);
++                }
++                elements.clear();
+                 prim = v;
+                 vertices.clear();
+                 ApplyImmediate(m, v);
++            } else if (m == kElement16) {
++                elements.push_back(uint16_t(v));
++                elements.push_back(uint16_t(v >> 16));
++            } else if (m == kElement32) {
++                elements.push_back(uint16_t(v));
++            } else if (m == kDrawArrays) {  // first vertex in the low 24 bits, count less one in the high 8
++                for (uint32_t k = 0; k <= v >> 24; k++) elements.push_back(uint16_t((v & 0xFFFFFF) + k));
+             } else if ((m >= kArrayOffsets && m < kArrayFormatsEnd) || (m >= kArrayDraws && m < kInlineArray)) {
+                 LOG_FIRST(16, "d3d: pushed commands draw from vertex arrays (method %04X), which is not run", m);
+             } else if (!ApplyConstant(m, v) && !ApplyImmediate(m, v) && m >> 2 < g_state.simple.size()) {
+@@ -1710,6 +1788,7 @@ static void RunCommands(uint32_t begin, uint32_t end) {
+ 
+ HLE_STDCALL(D3DDevice_EndPush, 1) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     RunCommands(g_push_begin, a[0]);
+     g_push_begin = 0;
+     ScratchPush();
+@@ -1720,6 +1799,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
+ // Common, Data, Lock, Size; the library runs Size less its last dword.
+ HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t data = R32(a[0] + 4), size = R32(a[0] + 12);
+     LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
+     if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
+@@ -1746,6 +1826,7 @@ constexpr uint32_t kSurfaceSize = 16;
+ // (index, tile): the frame buffer memory a title wraps in its own textures, as 007 does for a depth texture
+ HLE_STDCALL(D3DDevice_GetTile, 2) {
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
++    Walk(Dev(kDevPush));
+     uint32_t tile = a[1];
+     std::memset(HostPtr(tile), 0, kTileBytes);
+     uint32_t surface = 0;
+@@ -1781,3 +1862,30 @@ HLE_STDCALL(D3DDevice_End, 0) {
+     SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x1800u);
+     return 0;
+ }
++
++// UC2: internal functions of the linked library that read or write hardware state
++
++HLE_STDCALL(UC_LazySetState, 0) { return 0; }
++HLE_STDCALL(UC_SetStateVB, 2) { return 0; }
++HLE_STDCALL(UC_SetViewportConstants, 0) { return 0; }
++// (vertex buffer, flags): waits for the draws that read it, unless the caller gave NOFLUSH or NOOVERWRITE
++HLE_WRAP(UC_VertexBufferLock, 2) {
++    if (a[1] & 0xA0) return;
++    if (a[0] && g_backend) {
++        std::lock_guard<std::recursive_mutex> lock(g_lock);
++        Walk(Dev(kDevPush));
++        g_backend->WaitResource(a[0]);
++    }
++    gpu::MarkDirty(a[0]);
++}
++// (index, result): 1 with the count once the report landed, 0 while it is pending
++HLE_STDCALL(UC_GetVisibilityResult, 2) {
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
++    uint32_t page = Dev(kDevReportPages + (a[0] >> 8) * 4);
++    if (!page) return 0;
++    uint32_t slot = page + (a[0] & 0xFF) * 16;
++    if (R32(slot + 12) == 0xFFFFFFFFu) Walk(Dev(kDevPush));
++    if (R32(slot + 12) == 0xFFFFFFFFu) return 0;
++    W32(a[1], R32(slot + 8));
++    return 1;
++}
+diff --git a/tools/recomp/analysis.cpp b/tools/recomp/analysis.cpp
+index 58d0a8b..920e001 100644
+--- a/tools/recomp/analysis.cpp
++++ b/tools/recomp/analysis.cpp
+@@ -622,9 +622,9 @@ void Analysis::EhContinuations() {
+                 MakeFunction(block);
+                 // the block's rets are "mov eax, continuation; ret"
+                 std::vector<uint32_t> body = Body(block);
+-                for (size_t k = 1; k < body.size(); k++) {
+-                    const Insn* r = InsnAt(body[k]);
+-                    if (!r || r->flow != Flow::Ret || !Decode(body[k - 1], in, ops) || body[k - 1] + in.length != body[k]) continue;
++                // or a jump to a shared one (UC2's 0x5932A), so any code address loaded into eax counts
++                for (size_t k = 1; k < body.size() + 1; k++) {
++                    if (!Decode(body[k - 1], in, ops)) continue;
+                     if (in.mnemonic == ZYDIS_MNEMONIC_MOV && ops[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+                         ops[0].reg.value == ZYDIS_REGISTER_EAX && ops[1].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
+                         IsCode(uint32_t(ops[1].imm.value.u))) {
+@@ -633,6 +633,16 @@ void Analysis::EhContinuations() {
+                         if (functions.count(c)) continuations.insert(c);
+                     }
+                 }
++                // one past a call taken for one that never returns (UC2's 0x59460): the bytes themselves
++                for (uint32_t p = block; p < block + 0x200; p++) {
++                    uint32_t head = 0, c = 0, tail = 0;
++                    if (!img.Read32(p, head) || (head & 0xFF) != 0xB8 || !img.Read32(p + 1, c) || !img.Read32(p + 5, tail)) continue;
++                    if ((tail & 0xFF) != 0xC3 || !IsCode(c) || c + 0x1000 < p || c > p + 0x1000) continue;
++                    MakeFunction(p);
++                    MakeFunction(c);
++                    if (functions.count(c)) continuations.insert(c);
++                    else std::fprintf(stderr, "c++ eh: continuation %08X not made, cover %u\n", c, cover_[c - lo_]);
++                }
+                 catches++;
+             }
+         }

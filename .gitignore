@@ -44,3 +44,10 @@ CLAUDE.local.md
 # Scripted match logs (tools/run_match.ps1 -Log)
 run*.txt
 *.log
+
+# The full switch to XboxXBE-Recomp (port/): its toolkit checkout and build output
+port/sdk/
+port/out/
+port/generated/
+port/assets
+/assets
