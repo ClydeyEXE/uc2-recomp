@@ -91,6 +91,12 @@ and exits 0 when it passes. It also prints RecompLauncher's setup-step lines on 
 is refused with that reason on the setup screen. The log's `[GAME]` line says which copy was used and where it came from. A build with no
 `assets/default.xbe` skips the check.
 
+On each play start the previous default log moves to the same name with `.01.txt` appended.
+Older sessions shift through `.19.txt`, keeping 20 including the live log. This includes the relative
+`RECOMP_LOG=play_log.txt` used by Play.cmd. Other explicit log paths and setup's `check_game.txt`
+keep their single-file behavior. RecompLauncher archives also end in `.txt` to stay out of its
+newest-`.log` selection.
+
 The first line of the log is the version: `git describe` at build time, with `-modified` if tracked files had changes,
 or for a source zip, `tools/version.txt`, which git fills in as it makes the zip.
 
