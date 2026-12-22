@@ -10,6 +10,7 @@
 #include "app/app.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "common/prompts.h"
 #include "core/input.h"
 #include "game/movies.h"
 
@@ -140,6 +141,7 @@ const app::GameInfo app::kGame = {
     .options = {{"aspect_ratio", nullptr, &uc::Opt().aspect},
                 {"field_of_view", nullptr, &uc::Opt().fov},
                 {"anti_aliasing", nullptr, &uc::Opt().msaa},
+                {"brightness", nullptr, &uc::Opt().brightness},
                 {"colour_blind", nullptr, &uc::Opt().colour_blind},
                 {"fps_counter", &uc::Opt().fps_counter, nullptr},
                 {"skip_intros", &uc::Opt().skip_intros, nullptr},
@@ -160,4 +162,8 @@ const app::GameInfo app::kGame = {
     .draw_aspect = uc::Aspect,
     .hrtf_index = 0x311D40,
     .hrtf_taps = 0x300780,
+    .brightness = [] { return uc::Opt().brightness; },
+    .picture_claim = uc::prompts::Claim,
+    .picture_epoch = uc::prompts::Epoch,
+    .picture = uc::prompts::Picture,
 };

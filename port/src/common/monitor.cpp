@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cstring>
 
 #include "common/options.h"
 
@@ -47,6 +49,48 @@ void RestoreDesktop(HMONITOR mon) {
         ChangeDisplaySettingsExW(mi.szDevice, nullptr, nullptr, 0, nullptr);
 }
 
+// "MSI MAG274QRF-QD (1)": the maker and model the monitor reports, and Windows' number for it
+std::string DisplayName(const std::string& device) {
+    std::wstring want(device.begin(), device.end());
+    std::string name;
+    UINT32 paths = 0, modes = 0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> path;
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode;
+    LONG result = ERROR_INSUFFICIENT_BUFFER;
+    for (int tries = 0; tries < 3 && result == ERROR_INSUFFICIENT_BUFFER; tries++) {  // it can change in between
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS) break;
+        path.resize(paths), mode.resize(modes);
+        result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr);
+    }
+    for (UINT32 i = 0; result == ERROR_SUCCESS && i < paths; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source), path[i].sourceInfo.adapterId,
+                         path[i].sourceInfo.id};
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || want != source.viewGdiDeviceName) continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
+        target.header = {DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, sizeof(target), path[i].targetInfo.adapterId,
+                         path[i].targetInfo.id};
+        if (DisplayConfigGetDeviceInfo(&target.header) != ERROR_SUCCESS) continue;
+        for (const wchar_t* c = target.monitorFriendlyDeviceName; *c; c++)
+            if (*c < 128) name += char(std::toupper(int(*c)));  // the menu's font has capitals only
+        if (name.empty() || !target.flags.edidIdsValid) break;
+        // three letters of 5 bits, the bytes swapped
+        UINT16 id = UINT16(target.edidManufactureId << 8 | target.edidManufactureId >> 8);
+        char pnp[4] = {char('@' + (id >> 10 & 31)), char('@' + (id >> 5 & 31)), char('@' + (id & 31)), 0};
+        constexpr const char* kMakers[][2] = {{"MSI", "MSI"}, {"DEL", "DELL"}, {"SAM", "SAMSUNG"}, {"GSM", "LG"},
+                                              {"AUS", "ASUS"}, {"ACI", "ASUS"}, {"ACR", "ACER"}, {"AOC", "AOC"},
+                                              {"BNQ", "BENQ"}, {"GBT", "GIGABYTE"}, {"HWP", "HP"}, {"HPN", "HP"},
+                                              {"LEN", "LENOVO"}, {"PHL", "PHILIPS"}, {"VSC", "VIEWSONIC"},
+                                              {"IVM", "IIYAMA"}, {"SNY", "SONY"}};
+        for (auto& [code, maker] : kMakers)
+            if (!std::strcmp(code, pnp) && !name.starts_with(maker)) name = std::string(maker) + " " + name;
+        break;
+    }
+    if (name.empty()) name = "MONITOR";
+    size_t digits = device.find_last_not_of("0123456789") + 1;
+    return name + " (" + device.substr(digits) + ")";
+}
+
 }  // namespace
 
 std::vector<Display> Displays() {
@@ -62,9 +106,7 @@ std::vector<Display> Displays() {
             return TRUE;
         Display d;
         for (const wchar_t* c = mi.szDevice; *c; c++) d.device += char(*c);
-        DISPLAY_DEVICEW dd{};
-        dd.cb = sizeof(dd);
-        if (EnumDisplayDevicesW(mi.szDevice, 0, &dd, 0)) d.name = dd.DeviceString;
+        d.name = DisplayName(d.device);
         d.mode = {dm.dmPelsWidth, dm.dmPelsHeight};
         d.primary = mi.dwFlags & MONITORINFOF_PRIMARY;
         reinterpret_cast<std::vector<Display>*>(list)->push_back(std::move(d));

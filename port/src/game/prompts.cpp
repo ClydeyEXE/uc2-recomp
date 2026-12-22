@@ -1,0 +1,382 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#pragma comment(lib, "gdiplus")
+
+#include "common/mouse_keyboard.h"
+#include "common/options.h"
+#include "common/prompts.h"
+#include "game/movies.h"
+#include "game/uobject.h"
+using namespace kernel;
+namespace gp = Gdiplus;
+
+namespace uc::prompts {
+
+namespace {
+
+constexpr const char* kFont = "Controller_Buttons_LG";
+constexpr uint32_t kCharacters = 0x2C;  // of a Font: the array of {u, v, width, height, texture}, 20 bytes each
+constexpr uint32_t kSide = 256;         // the texture's, and a letter's place is in its pixels
+constexpr int kScale = 4;               // ours is so much larger
+constexpr uint32_t kDxt3 = 0x0E;
+enum Id : uint32_t { kLetters = 1, kWhite, kBlack };  // the pictures: the font's, and each of the scoreboard's buttons
+constexpr uint32_t kButtonSide = 32;
+
+// the font's letter, the action that is its button in a match, and what does the same in a menu; no name: what the
+// action's own keys do there
+struct Symbol {
+    char letter;
+    const char* action;
+    const char* menu;
+};
+constexpr Symbol kSymbols[] = {
+    {'A', "jump", "Enter"},      {'B', "melee", "Escape"},      {'X', "combo", nullptr},   {'Y', "next_weapon", nullptr},
+    {'b', "camera", nullptr},    {'c', "taunt", nullptr},       {'l', "alt_fire", "PageUp"}, {'r', "fire", "PageDown"},
+    {'7', "dpad_up", "Up"},      {'3', "dpad_down", "Down"},    {'1', "dpad_left", "Left"}, {'5', "dpad_right", "Right"},
+    {'>', "pause", "Home"},      {'<', "scores", nullptr},      {'L', "*move", "Arrows"},  {'R', "*look", "Mouse"},
+};
+constexpr size_t kCount = std::size(kSymbols);
+
+struct Place {
+    int u = 0, v = 0, w = 0, h = 0;
+    bool operator==(const Place&) const = default;
+};
+using Places = std::array<Place, kCount>;
+std::mutex g_lock;
+Places g_places;
+std::atomic<uint32_t> g_epoch{1};
+
+std::string First(const std::string& id, bool menu) {
+    size_t n;
+    const keys::Action* actions = keys::Actions(&n);
+    for (size_t i = 0; i < n; i++) {
+        if (id != actions[i].id) continue;
+        std::string list = keys::Binding(i);
+        for (size_t at = 0; at < list.size();) {
+            size_t end = std::min(list.find(',', at), list.size());
+            std::string key = list.substr(at, end - at);
+            // in menus these have uses of their own
+            if (!menu || (key != "LMB" && key != "RMB" && key.rfind("Wheel", 0))) return key;
+            at = end + 1;
+        }
+    }
+    return "-";
+}
+
+std::string Label(const Symbol& s, bool menu) {
+    if (menu && s.menu) return s.menu;
+    if (!std::strcmp(s.action, "*look")) return "Mouse";
+    if (std::strcmp(s.action, "*move")) return First(s.action, menu);
+    return "Move:" + First("move_forward", false) + "," + First("strafe_left", false) + "," + First("move_back", false) +
+           "," + First("strafe_right", false);
+}
+
+const wchar_t* Short(const std::string& name) {
+    static const std::map<std::string, const wchar_t*> list = {
+        {"Escape", L"ESC"}, {"Enter", L"ENTER"}, {"Space", L"SPACE"}, {"Backspace", L"BKSP"}, {"CapsLock", L"CAPS"},
+        {"Insert", L"INS"}, {"Delete", L"DEL"}, {"PageUp", L"PGUP"}, {"PageDown", L"PGDN"}, {"NumpadPlus", L"NUM+"},
+        {"NumpadMinus", L"NUM-"}, {"NumpadStar", L"NUM*"}, {"NumpadSlash", L"NUM/"}, {"NumpadPeriod", L"NUM."},
+        {"Backtick", L"`"}, {"Minus", L"-"}, {"Equals", L"="}, {"LBracket", L"["}, {"RBracket", L"]"},
+        {"Backslash", L"\\"}, {"Semicolon", L";"}, {"Quote", L"'"}, {"Comma", L","}, {"Period", L"."}, {"Slash", L"/"}};
+    static thread_local std::wstring text;
+    if (auto it = list.find(name); it != list.end()) return it->second;
+    text.clear();
+    for (char c : name.rfind("Numpad", 0) ? name : "NUM" + name.substr(6)) text += wchar_t(std::toupper(c));
+    return text.c_str();
+}
+
+struct Painter {
+    gp::Graphics& g;
+    gp::Color white{255, 236, 240, 240}, line{255, 176, 186, 188}, body{255, 34, 42, 46}, lit{255, 64, 224, 200};
+
+    static void Round(gp::GraphicsPath& p, gp::RectF r, float a) {
+        a *= 2;
+        p.AddArc(r.X, r.Y, a, a, 180, 90);
+        p.AddArc(r.GetRight() - a, r.Y, a, a, 270, 90);
+        p.AddArc(r.GetRight() - a, r.GetBottom() - a, a, a, 0, 90);
+        p.AddArc(r.X, r.GetBottom() - a, a, a, 90, 90);
+        p.CloseFigure();
+    }
+    void Box(gp::RectF r, float radius, float pen) {
+        gp::GraphicsPath p;
+        Round(p, r, radius);
+        gp::SolidBrush fill(body);
+        gp::Pen edge(line, pen);
+        g.FillPath(&fill, &p);
+        g.DrawPath(&edge, &p);
+    }
+    // as large as fits
+    void Text(const wchar_t* text, gp::RectF r) {
+        gp::GraphicsPath p;
+        gp::FontFamily family(L"Segoe UI"), other(L"Arial");
+        p.AddString(text, -1, family.IsAvailable() ? &family : &other, gp::FontStyleBold, 100, gp::PointF(0, 0), nullptr);
+        gp::RectF b;
+        p.GetBounds(&b);
+        if (b.Width < 1 || b.Height < 1) return;
+        float k = std::min(r.Width / b.Width, r.Height / std::max(b.Height, 70.0f));
+        gp::Matrix m;
+        m.Translate(r.X + r.Width / 2, r.Y + r.Height / 2);
+        m.Scale(k, k);
+        m.Translate(-b.X - b.Width / 2, -b.Y - b.Height / 2);
+        p.Transform(&m);
+        gp::SolidBrush brush(white);
+        g.FillPath(&brush, &p);
+    }
+    void Arrow(gp::RectF r, int turn) {  // up, then clockwise
+        float s = std::min(r.Width, r.Height) / 2;
+        gp::PointF pts[] = {{0, -0.62f}, {0.58f, 0.02f}, {0.2f, 0.02f}, {0.2f, 0.6f}, {-0.2f, 0.6f}, {-0.2f, 0.02f}, {-0.58f, 0.02f}};
+        gp::Matrix m;
+        m.Translate(r.X + r.Width / 2, r.Y + r.Height / 2);
+        m.Rotate(90.0f * float(turn));
+        m.Scale(s, s);
+        m.TransformPoints(pts, int(std::size(pts)));
+        gp::SolidBrush brush(white);
+        g.FillPolygon(&brush, pts, int(std::size(pts)));
+    }
+    void Return(gp::RectF r) {
+        gp::Pen pen(white, r.Width * 0.09f);
+        gp::PointF pts[] = {{r.X + r.Width * 0.72f, r.Y + r.Height * 0.27f}, {r.X + r.Width * 0.72f, r.Y + r.Height * 0.58f},
+                            {r.X + r.Width * 0.42f, r.Y + r.Height * 0.58f}};
+        g.DrawLines(&pen, pts, 3);
+        gp::PointF head[] = {{r.X + r.Width * 0.2f, r.Y + r.Height * 0.58f}, {r.X + r.Width * 0.46f, r.Y + r.Height * 0.39f},
+                             {r.X + r.Width * 0.46f, r.Y + r.Height * 0.77f}};
+        gp::SolidBrush brush(white);
+        g.FillPolygon(&brush, head, 3);
+    }
+    void Mouse(gp::RectF r, const std::string& what) {
+        gp::RectF b(r.X + r.Width * 0.2f, r.Y, r.Width * 0.6f, r.Height);
+        float top = b.Height * 0.42f, pen = r.Width * 0.035f;
+        gp::GraphicsPath p;
+        Round(p, b, b.Width * 0.46f);
+        gp::SolidBrush fill(body), on(lit);
+        gp::Pen edge(line, pen);
+        g.FillPath(&fill, &p);
+        g.SetClip(&p);
+        if (what == "LMB") g.FillRectangle(&on, gp::RectF(b.X, b.Y, b.Width / 2, top));
+        if (what == "RMB") g.FillRectangle(&on, gp::RectF(b.X + b.Width / 2, b.Y, b.Width / 2, top));
+        g.ResetClip();
+        g.DrawPath(&edge, &p);
+        float x = b.X + b.Width / 2, y = b.Y + top;
+        if (what == "Mouse") {  // moved every way
+            gp::RectF a(b.X + b.Width * 0.12f, y - b.Height * 0.12f, b.Width * 0.76f, b.Height * 0.44f);
+            gp::Pen arrows(white, pen * 1.7f);
+            arrows.SetStartCap(gp::LineCapArrowAnchor);
+            arrows.SetEndCap(gp::LineCapArrowAnchor);
+            g.DrawLine(&arrows, a.X, a.Y + a.Height / 2, a.GetRight(), a.Y + a.Height / 2);
+            g.DrawLine(&arrows, x, a.Y, x, a.GetBottom());
+            return;
+        }
+        g.DrawLine(&edge, b.X, y, b.GetRight(), y);
+        g.DrawLine(&edge, x, b.Y, x, y);
+        if (what == "LMB" || what == "RMB") return;
+        if (what.size() == 6) return Text(what == "Mouse4" ? L"4" : L"5", {b.X, y + b.Height * 0.08f, b.Width, b.Height * 0.36f});
+        // the wheel, or the middle button
+        gp::RectF wheel(x - b.Width * 0.13f, b.Y + b.Height * 0.1f, b.Width * 0.26f, top * 0.68f);
+        gp::GraphicsPath w;
+        Round(w, wheel, wheel.Width * 0.49f);
+        g.FillPath(&on, &w);
+        gp::RectF at(b.X, y + b.Height * 0.06f, b.Width, b.Height * 0.42f);
+        if (what == "Wheel Up") Arrow(at, 0);
+        if (what == "Wheel Down") Arrow(at, 2);
+    }
+    void Key(const std::string& name, gp::RectF r) {
+        static const std::map<std::string, int> arrows = {{"Up", 0}, {"Right", 1}, {"Down", 2}, {"Left", 3}};
+        if (name == "LMB" || name == "RMB" || name == "MMB" || name.rfind("Mouse", 0) == 0 || name.rfind("Wheel", 0) == 0)
+            return Mouse(r, name);
+        if (name == "Arrows") return Four({"Up", "Left", "Down", "Right"}, r);
+        if (name.rfind("Move:", 0) == 0) {
+            std::array<std::string, 4> four;
+            size_t at = 5;
+            for (std::string& key : four) {
+                size_t end = std::min(name.find(',', at), name.size());
+                key = name.substr(std::min(at, name.size()), end - std::min(at, end));
+                at = end + 1;
+            }
+            return Four(four, r);
+        }
+        Box(r, r.Width * 0.18f, std::max(r.Width * 0.045f, 2.0f));
+        auto arrow = arrows.find(name);
+        if (arrow != arrows.end()) return Arrow(r, arrow->second);
+        if (name == "Enter") return Return(r);
+        const wchar_t* text = Short(name);
+        float in = std::wcslen(text) > 3 ? 0.09f : 0.17f;
+        gp::RectF inner(r.X + r.Width * in, r.Y + r.Height * 0.22f, r.Width * (1 - 2 * in), r.Height * 0.56f);
+        Text(text, inner);
+    }
+    // forward, left, back, right as they lie on a keyboard
+    void Four(const std::array<std::string, 4>& keys, gp::RectF r) {
+        float s = r.Width * 0.32f, gap = r.Width * 0.02f, y = r.Y + r.Height / 2;
+        Key(keys[0], {r.X + s + gap, y - s - gap / 2, s, s});
+        for (int i = 0; i < 3; i++) Key(keys[size_t(i + 1)], {r.X + (s + gap) * float(i), y + gap / 2, s, s});
+    }
+};
+
+// of a button's texture the disc fills the middle two thirds
+constexpr Place kAlone{4, 4, 24, 24};
+
+void Paint(const Places* places, const char* alone, bool menu, app::Picture& out) {
+    static const ULONG_PTR started = [] {
+        ULONG_PTR token = 0;
+        gp::GdiplusStartupInput input;
+        gp::GdiplusStartup(&token, &input, nullptr);
+        return token;
+    }();
+    (void)started;
+    const int kSize = int(places ? kSide : kButtonSide) * kScale;
+    gp::Bitmap bmp(kSize, kSize, PixelFormat32bppARGB);
+    {
+        gp::Graphics g(&bmp);
+        g.SetSmoothingMode(gp::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(gp::PixelOffsetModeHalf);
+        g.Clear(gp::Color(0, 0, 0, 0));
+        Painter paint{g};
+        for (size_t i = 0; i < kCount; i++) {
+            const Place& p = places ? (*places)[i] : kAlone;
+            if (!p.w || (alone && *alone != kSymbols[i].letter)) continue;
+            float w = float(p.w * kScale), h = float(p.h * kScale), s = std::min(w, h) - (alone ? 0 : 7.5f * kScale);  // the places overlap
+            paint.Key(Label(kSymbols[i], menu),
+                      {float(p.u * kScale) + (w - s) / 2, float(p.v * kScale) + (h - s) / 2, s, s});
+        }
+    }
+    out.w = out.h = uint32_t(kSize);
+    out.bgra.resize(size_t(kSize) * kSize * 4);
+    gp::Rect all(0, 0, kSize, kSize);
+    gp::BitmapData data;
+    if (bmp.LockBits(&all, gp::ImageLockModeRead, PixelFormat32bppARGB, &data) != gp::Ok) return;
+    for (int y = 0; y < kSize; y++)
+        std::memcpy(&out.bgra[size_t(y) * kSize * 4], static_cast<uint8_t*>(data.Scan0) + ptrdiff_t(y) * data.Stride, size_t(kSize) * 4);
+    bmp.UnlockBits(&data);
+}
+
+}  // namespace
+
+void Tick() {
+    static uint32_t font = 0;
+    static ULONGLONG looked = 0;
+    auto is = [](uint32_t o) { return o && !std::strcmp(ue::Name(o), kFont) && !std::strcmp(ue::Name(ue::Class(o)), "Font"); };
+    if (!is(font)) {
+        font = 0;
+        ULONGLONG now = GetTickCount64();
+        if (now - looked < 1000) return;
+        looked = now;
+        for (uint32_t i = 0; i < ue::ObjectCount() && !font; i++)
+            if (uint32_t o = ue::Object(i); is(o)) font = o;
+        if (!font) return;
+    }
+    static ULONGLONG read = 0;
+    if (ULONGLONG now = GetTickCount64(); now - read < 100) return;
+    else read = now;
+    uint32_t list = R32(font + kCharacters), count = R32(font + kCharacters + 4);
+    Places places;
+    for (size_t i = 0; i < kCount; i++) {
+        uint32_t letter = uint8_t(kSymbols[i].letter);
+        if (!list || letter >= count) continue;
+        const int* c = ue::At<int>(list + letter * 20);
+        Place p{c[0], c[1], c[2], c[3]};
+        if (p.u >= 0 && p.v >= 0 && p.w > 0 && p.h > 0 && p.u + p.w <= int(kSide) && p.v + p.h <= int(kSide)) places[i] = p;
+    }
+    std::lock_guard lock(g_lock);
+    if (places == g_places) return;
+    g_places = places;
+    g_epoch++;
+}
+
+uint32_t Epoch() { return g_epoch; }
+
+// the scoreboard's white or black button: a grey disc, clear in the corners and solid out to a third of the side
+static uint32_t ClaimButton(const uint8_t* bytes) {
+    auto alpha = [&](int x, int y) {
+        const uint8_t* block = bytes + (y / 4 * int(kButtonSide / 4) + x / 4) * 16;
+        return block[y % 4 * 2 + x % 4 / 2] >> (x % 2 * 4) & 15;
+    };
+    constexpr int kMiddle = int(kButtonSide) / 2;
+    for (int y = 0; y < int(kButtonSide); y++)
+        for (int x = 0; x < int(kButtonSide); x++) {
+            int dx = 2 * (x - kMiddle) + 1, dy = 2 * (y - kMiddle) + 1, d = dx * dx + dy * dy;
+            if (d < 18 * 18 && alpha(x, y) < 13) return 0;
+            if (d > 32 * 32 && alpha(x, y) > 2) return 0;
+        }
+    int sum = 0;
+    for (int y = 3; y < 5; y++)
+        for (int x = 3; x < 5; x++) {
+            const uint8_t* c = bytes + (y * int(kButtonSide / 4) + x) * 16 + 8;
+            for (int k = 0; k < 2; k++) {
+                int v = c[k * 2] | c[k * 2 + 1] << 8, r = v >> 11, g = (v >> 5 & 63) / 2, b = v & 31;
+                if (std::max({r, g, b}) - std::min({r, g, b}) > 3) return 0;
+                sum += g;
+            }
+        }
+    return sum / 8 > 22 ? kWhite : sum / 8 < 14 ? kBlack : 0;
+}
+
+// the font is known by what it shows where it has its letters: a green A, a red B, a blue X and a yellow Y
+uint32_t Claim(uint32_t format, uint32_t w, uint32_t h, const uint8_t* bytes) {
+    if (format == kDxt3 && w == kButtonSide && h == kButtonSide) {
+        uint32_t id = ClaimButton(bytes);
+        if (id) LOG_FIRST(8, "uc: a %s button's texture", id == kWhite ? "white" : "black");
+        return id;
+    }
+    if (format != kDxt3 || w != kSide || h != kSide) return 0;
+    Places places;
+    {
+        std::lock_guard lock(g_lock);
+        places = g_places;
+    }
+    int rgb[4][3] = {};
+    for (int i = 0; i < 4; i++) {
+        const Place& p = places[size_t(i)];
+        if (!p.w) return 0;
+        for (int y = (p.v + 3) / 4; y < (p.v + p.h) / 4; y++)
+            for (int x = (p.u + 3) / 4; x < (p.u + p.w) / 4; x++) {
+                const uint8_t* block = bytes + (size_t(y) * (kSide / 4) + size_t(x)) * 16 + 8;
+                for (int k = 0; k < 2; k++) {
+                    int c = block[k * 2] | block[k * 2 + 1] << 8;
+                    rgb[i][0] += c >> 11, rgb[i][1] += (c >> 5 & 63) / 2, rgb[i][2] += c & 31;
+                }
+            }
+    }
+    auto over = [](int a, int b) { return a * 2 > b * 3; };  // by half
+    const auto &a = rgb[0], &b = rgb[1], &x = rgb[2], &y = rgb[3];
+    bool font = over(a[1], a[0]) && over(a[1], a[2]) && over(b[0], b[1]) && over(b[0], b[2]) && over(x[2], x[0]) &&
+           x[2] > x[1] && over(y[0], y[2]) && over(y[1], y[2]);
+    return font ? kLetters : 0;
+}
+
+const app::Picture* Picture(uint32_t id, uint32_t* version) {
+    if (!keys::KeyboardActive() || !id || id > app::kPictures) return nullptr;
+    struct Made {
+        app::Picture picture;
+        uint32_t version = 0, epoch = 0, revision = 0;
+    };
+    static Made all[app::kPictures][2];
+    static uint32_t count = 0;
+    bool menu = MenuShown();
+    Made& m = all[id - 1][menu];
+    if (!m.version || m.epoch != g_epoch || m.revision != keys::BindRevision()) {
+        m.epoch = g_epoch;
+        m.revision = keys::BindRevision();
+        Places places;
+        {
+            std::lock_guard lock(g_lock);
+            places = g_places;
+        }
+        if (id == kLetters) Paint(&places, nullptr, menu, m.picture);
+        else Paint(nullptr, id == kWhite ? "c" : "b", menu, m.picture);
+        m.version = ++count;
+    }
+    *version = m.version;
+    return &m.picture;
+}
+
+}  // namespace uc::prompts

@@ -297,6 +297,12 @@ const bool g_hooked = [] {
 }  // namespace
 
 void uc::MenuTick(X86Context& ctx) {
+    for (auto& [page, o] : g_pages) {  // the brightness row's reference picture
+        if (o.page != Page::Graphics || Get<uint8_t>(page, "MenuState") != 2 || !Ours(page)) continue;
+        for (const Line& l : o.lines)
+            if (!std::strcmp(l.row.name, kBrightness) && Get<uint8_t>(l.widget, "MenuState") == 2) g_reference_ms = GetTickCount64();
+        break;
+    }
     if (g_binding < 0) return;
     Open* o = Ours(g_binding_page);
     if (!o || size_t(g_binding) >= o->lines.size()) {

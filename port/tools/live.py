@@ -21,18 +21,18 @@ if c=="start":
     if busy() or "ucc2_recomp" in subprocess.run(["tasklist"],capture_output=True,text=True).stdout: sys.exit("a game is running")
     os.makedirs(L,exist_ok=True); [os.remove(L+f) for f in os.listdir(L) if f.endswith(".png")]
     g=lambda n,d="": sys.argv[sys.argv.index(n)+1] if n in sys.argv else d
-    env=dict(os.environ,UC_PAD=L+"pad.txt",UC_FRAMES=L+"frames.bin",UC_LOG="1",XBE_PERF="1",UC_BURST=L)
+    env=dict(os.environ,UC_PAD=L+"pad.txt",UC_POINTER=L+"pointer.txt",UC_FRAMES=L+"frames.bin",UC_LOG="1",XBE_PERF="1",UC_BURST=L)
     if "--url" in sys.argv: env.update(UC_CMDLINE=g("--url"),UC_SPAWN="1")
     for p in g("--env").split(";"):
         if "=" in p: k,v=p.split("=",1); env[k]=v
-    open(L+"pad.txt","w").write("0")
+    open(L+"pad.txt","w").write("0"); open(L+"pointer.txt","w").write("-1 -1 0"); open(L+"clicks","w").write("0")
     p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(L+"out.txt","w"),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=0x208)
     # the watchdog ends it whatever happens
     subprocess.Popen([sys.executable,"-I","-c","import time,subprocess\nt=time.time()\nwhile time.time()-t<%s:\n time.sleep(2)\n if '%d' not in subprocess.run(['tasklist','/FI','PID eq %d'],capture_output=True,text=True).stdout: break\nelse: subprocess.run(['taskkill','/F','/PID','%d'])"%(g("--secs","600"),p.pid,p.pid,p.pid)],creationflags=0x208,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     open(L+"pid","w").write(str(p.pid)); print("pid",p.pid); sys.exit()
 pid=int(open(L+"pid").read())
 if c=="stop": subprocess.run(["taskkill","/F","/PID",str(pid)],capture_output=True); sys.exit()
-shots=[]; pad=lambda v,f="pad.txt":open(L+f,"w").write(v)
+clicks=int(open(L+"clicks").read()); shots=[]; pad=lambda v,f="pad.txt":open(L+f,"w").write(v)
 if str(pid) not in subprocess.run(["tasklist","/FI","PID eq %d"%pid],capture_output=True,text=True).stdout: print("GAME IS GONE"); print(open(L+"out.txt",errors="replace").read()[-1500:]); sys.exit(1)
 for t in sys.argv[2].split():
     if t.startswith("wait"): time.sleep(float(t[4:])); continue
@@ -40,6 +40,9 @@ for t in sys.argv[2].split():
         h=D.find_window(pid); im=grab(h) if h else None
         if im is not None: shots.append((t[4:] or str(len(shots)),im.convert("RGB")))
         continue
+    if t.startswith("AT/") or t.startswith("CLICK/"):  # the scripted pointer (UC_POINTER), in the menus' 640x480 of a 16:9 window
+        n,x,y=t.split("/"); clicks+=n=="CLICK"; W=480*16/9
+        open(L+"pointer.txt","w").write("%f %f %d"%((float(x)+(W-640)/2)/W,float(y)/480,clicks)); open(L+"clicks","w").write(str(clicks)); time.sleep(.3); continue
     if t.startswith("KEY/"): n,_,hold=t[4:].partition(":"); key(n,float(hold or .12)); continue
     f="pad.txt"
     if t.startswith("2/"): f="pad2.txt"; t=t[2:]  # the second player's, UC_PAD2

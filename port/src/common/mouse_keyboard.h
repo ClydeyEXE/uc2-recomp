@@ -26,6 +26,15 @@ void Bind(size_t action, int vk);  // the key replaces the action's; 0 clears it
 void ResetBindings();
 void Restore(size_t action);  // its default keys, taken from the actions that have them
 void LoadBindings();               // after the settings load
+uint32_t BindRevision();           // changes with the keys
+// the mouse in menus: where the pointer is on the picture, 0 to 1 each way; false away from it or not in use
+bool Pointer(float& x, float& y);
+bool PointerMoved();               // since the last call
+int TakeClicks();                  // left button presses since the last call
+bool PointerHeld();                // the left button is down
+void Press(int button);            // a tap of a pad button: 0-7 A B X Y black white LT RT, 8-13 the d-pad, start, back
+void PointerAsked();               // title thread, each frame there is a player
+void PointerInMenu();              // title thread, each frame it takes the clicks: they are not the A button then
 int PressedKey();                  // a bindable key or button held now, 0 for none; the game sees none while asked
 
 }  // namespace uc::keys

@@ -71,8 +71,7 @@ std::vector<Row> DisplayRows() {
     Row monitor{.name = "MONITOR", .hint = "THE MONITOR THE GAME IS SHOWN ON"};
     monitor.values = [displays] {
         Values v;
-        for (size_t i = 0; i < displays.size(); i++)
-            v.push_back(displays[i].primary ? "MAIN" : std::to_string(i + 1));
+        for (const Display& d : displays) v.push_back(d.name);
         return v;
     };
     auto main = [displays] {
@@ -133,15 +132,15 @@ std::vector<Row> DisplayRows() {
     if (gpu::reflex::Available())
         rows.push_back(Numbers("NVIDIA REFLEX", "SHORTENS THE DELAY FROM INPUT TO PICTURE", &s.reflex,
                                {{0, "OFF"}, {1, "ON"}, {2, "ON + BOOST"}}, 0));
-    rows.push_back(Numbers("FRAME LIMIT", "UNLIMITED LEAVES IT TO THE GRAPHICS DRIVER", &s.fps_cap,
-                           {{60, "60"},
+    rows.push_back(Numbers("FRAME LIMIT", "MATCH MONITOR KEEPS TO ITS REFRESH RATE", &s.fps_cap,
+                           {{0, "OFF"},
+                            {60, "60"},
                             {120, "120"},
                             {144, "144"},
                             {165, "165"},
                             {240, "240"},
-                            {app::kFpsCapRefresh, "REFRESH RATE"},
-                            {0, "UNLIMITED"}},
-                           5));
+                            {app::kFpsCapRefresh, "MATCH MONITOR"}},
+                           6));
     rows.push_back(Switch("FPS COUNTER", "FRAMES A SECOND IN THE CORNER", &Opt().fps_counter, false));
     return rows;
 }
@@ -173,6 +172,9 @@ std::vector<Row> GraphicsRows() {
     rows.push_back(Numbers("RENDER RESOLUTION", "LOWER IS FASTER, HIGHER IS SHARPER",
                            &s.render_percent,
                            {{50, "50%"}, {75, "75%"}, {100, "100%"}, {125, "125%"}, {150, "150%"}, {200, "200%"}}, 2));
+    std::vector<std::pair<uint32_t, std::string>> levels;
+    for (uint32_t b = 50; b <= 150; b += 5) levels.push_back({b, b == 100 ? "ORIGINAL" : std::to_string(b) + "%"});
+    rows.push_back(Numbers(kBrightness, "ADJUST UNTIL THE LEFT SYMBOL IS BARELY VISIBLE", &Opt().brightness, levels, 10));
     std::vector<std::pair<uint32_t, std::string>> fov{{0, "ORIGINAL"}};
     for (uint32_t f = 95; f <= 120; f += 5) fov.push_back({f, std::to_string(f)});
     rows.push_back(Numbers("FIELD OF VIEW", "HOW MUCH OF THE ARENA IS IN VIEW", &Opt().fov, fov, 0));

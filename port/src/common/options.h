@@ -15,6 +15,7 @@ struct Options {
     uint32_t aspect = 0;       // Aspect
     uint32_t fov = 0;          // horizontal degrees on a 4:3 picture, 0 the game's own
     uint32_t msaa = 0;         // samples a pixel, 0 off
+    uint32_t brightness = 100; // %, 100 the game's own
     uint32_t colour_blind = 0; // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool fps_counter = false;
     bool skip_intros = false;
@@ -31,7 +32,7 @@ bool FrameColour(float m[9]);  // colour_blind.cpp: the shown frame's 3x3 matrix
 // monitor.cpp
 struct Display {
     std::string device;
-    std::wstring name;
+    std::string name;  // MSI MAG274QRF-QD (1)
     app::Mode mode;
     bool primary;
 };
@@ -44,5 +45,6 @@ float Aspect();  // any thread: the shape the picture is drawn for, from 4:3 up
 inline bool Wide() { return Aspect() > 1.34f; }
 
 void DrawUi(double fps);  // overlay.cpp
+inline std::atomic<uint64_t> g_reference_ms{0};  // the brightness row was last in focus, GetTickCount64
 
 }  // namespace uc

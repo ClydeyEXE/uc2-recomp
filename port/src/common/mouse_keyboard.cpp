@@ -17,6 +17,8 @@
 #include <mutex>
 #include <vector>
 
+#include <imgui.h>
+
 #include "common/options.h"
 #include "game/movies.h"
 
@@ -32,6 +34,13 @@ std::atomic<uint64_t> g_wheel_ms[2] = {};
 constexpr uint64_t kTapMs = 80, kCaptureMs = 250;
 constexpr int kWheelUp = 0x0E, kWheelDown = 0x0F;  // codes Windows leaves unassigned: a notch is a tap
 constexpr int kStickMax = 32767;
+constexpr UINT_PTR kCursorTimer = 0x5543;
+std::atomic<int> g_clicks{0};
+std::atomic<bool> g_moved{false};
+std::atomic<uint64_t> g_taken_ms{0};      // PointerInMenu
+std::atomic<uint64_t> g_asked_ms{0};      // PointerAsked
+std::atomic<uint64_t> g_press_ms[14] = {};  // Press, by button
+std::atomic<uint32_t> g_revision{1};
 
 // what an action presses: 0-7 analog A B X Y black white LT RT, 8-15 the buttons bits (dpad up down left right, start,
 // back, left thumb, right thumb), 16-19 the move keys
@@ -161,6 +170,25 @@ void Clip(bool on) {
     clipped = true;
 }
 
+// an arrow in the menus while the mouse is in use, else none: the game draws no pointer of its own
+void ShowPointer() { SetCursor(MenuShown() && g_keyboard ? LoadCursorW(nullptr, IDC_ARROW) : nullptr); }
+
+// a scripted run's pointer: a file with its place in the window, 0 to 1 each way, and the clicks so far
+bool Scripted(float& x, float& y, int& clicks) {
+    static const char* path = std::getenv("UC_POINTER");
+    if (!path || !*path) return false;
+    static float at[2] = {-1, -1};
+    static int n = 0;
+    if (FILE* f = std::fopen(path, "r")) {
+        float a, b;
+        int c;
+        if (std::fscanf(f, "%f %f %d", &a, &b, &c) == 3) at[0] = a, at[1] = b, n = c;
+        std::fclose(f);
+    }
+    x = at[0], y = at[1], clicks = n;
+    return true;
+}
+
 void OnRawInput(HRAWINPUT input) {
     RAWINPUT ri;
     UINT size = sizeof(ri);
@@ -169,6 +197,8 @@ void OnRawInput(HRAWINPUT input) {
     const RAWMOUSE& m = ri.data.mouse;
     if (m.usButtonFlags & RI_MOUSE_WHEEL) g_wheel_ms[SHORT(m.usButtonData) < 0] = GetTickCount64();
     if (m.lLastX || m.lLastY || m.usButtonFlags) g_keyboard = true;
+    if (m.lLastX || m.lLastY) g_moved = true;
+    if (m.usButtonFlags & RI_MOUSE_LEFT_BUTTON_DOWN) g_clicks++;
     Clip(!MenuShown());
     if (m.usFlags & MOUSE_MOVE_ABSOLUTE) return;
     g_dx += m.lLastX;
@@ -181,6 +211,8 @@ void Start(void* hwnd) {
     g_hwnd = static_cast<HWND>(hwnd);
     RAWINPUTDEVICE mouse{1, 2, 0, g_hwnd};  // generic desktop page, mouse usage
     RegisterRawInputDevices(&mouse, 1, sizeof(mouse));
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;  // it would put the arrow back over the game
+    SetTimer(g_hwnd, kCursorTimer, 100, nullptr);  // a menu opens and closes under a mouse that lies still
 }
 
 bool Message(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
@@ -199,12 +231,23 @@ bool Message(void*, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
             }
             break;
         case WM_SETCURSOR:
-            if (LOWORD(lp) == HTCLIENT) {  // the game draws none
-                SetCursor(nullptr);
+            if (LOWORD(lp) == HTCLIENT) {
+                ShowPointer();
                 *result = TRUE;
                 return true;
             }
             break;
+        case WM_TIMER:
+            if (wp != kCursorTimer) break;
+            if (POINT at; GetCursorPos(&at) && WindowFromPoint(at) == g_hwnd) {
+                RECT r;
+                GetClientRect(g_hwnd, &r);
+                ScreenToClient(g_hwnd, &at);
+                if (PtInRect(&r, at)) ShowPointer();
+            }
+            if (Active() && MenuShown()) Clip(false);
+            *result = 0;
+            return true;
     }
     return false;
 }
@@ -213,7 +256,8 @@ void Join(input::Pad& p) {
     auto pushed = [](int16_t v) { return v > 16000 || v < -16000; };
     bool pad_used = p.buttons || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry) ||
                     std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t a) { return a > 0x20; });
-    if (pad_used) g_keyboard = false;
+    static const bool pinned = std::getenv("UC_KEYS_PIN") != nullptr;  // a scripted pad stands in for the keys
+    if (pad_used && !pinned) g_keyboard = false;
     if (!Active() || Capturing()) {
         g_settle = true;
         return;
@@ -231,6 +275,15 @@ void Join(input::Pad& p) {
         g_settle = false;
     }
     bool menu = MenuShown(), used = false;
+    uint64_t now = GetTickCount64();
+    bool pointer = now - g_taken_ms < 200;  // a click is what is under it
+    // the title screen has no player to turn yet, so nothing asks for the mouse: a click starts
+    if (menu && now - g_asked_ms > 500 && TakeClicks() > 0) Press(0), Press(kStart);
+    for (int i = 0; i < 14; i++) {
+        if (now - g_press_ms[i] >= kTapMs) continue;
+        if (i < 8) p.analog[i] = 0xFF;
+        else p.buttons |= uint16_t(1u << (i - 8));
+    }
     static bool pause_held = false, pause_backs = false;
     bool pause = false;
     int move[4] = {};
@@ -260,7 +313,11 @@ void Join(input::Pad& p) {
     pause_held = pause;
     if (menu) {
         if (Down(VK_RETURN) && !Down(VK_MENU)) p.analog[0] = 0xFF, p.buttons |= 1u << (kStart - 8), used = true;  // Start: the title screen
-        if (Down(VK_LBUTTON)) p.analog[0] = 0xFF, used = true;
+        if (Down(VK_LBUTTON) && !pointer) p.analog[0] = 0xFF, used = true;
+        // the triggers are mouse buttons in a match, and start is a way back
+        if (Down(VK_PRIOR)) p.analog[6] = 0xFF, used = true;
+        if (Down(VK_NEXT)) p.analog[7] = 0xFF, used = true;
+        if (Down(VK_HOME)) p.buttons |= 1u << (kStart - 8), used = true;
         if (Down(VK_BACK) || Down(VK_RBUTTON)) p.analog[1] = 0xFF, used = true;
         if (Down(kWheelUp)) p.buttons |= 1;
         if (Down(kWheelDown)) p.buttons |= 2;
@@ -291,6 +348,64 @@ bool TakeMouse(float& dx, float& dy) {
     dy = float(Opt().invert_mouse ? y : -y) * s;
     return true;
 }
+
+uint32_t BindRevision() { return g_revision; }
+
+bool Pointer(float& x, float& y) {
+    if (!Active() || !g_keyboard) return false;
+    RECT r;
+    GetClientRect(g_hwnd, &r);
+    float w = float(r.right), h = float(r.bottom);
+    if (w < 1 || h < 1) return false;
+    int clicks;
+    if (Scripted(x, y, clicks)) {
+        x *= w, y *= h;
+    } else {
+        POINT at;
+        if (!GetCursorPos(&at) || WindowFromPoint(at) != g_hwnd) return false;
+        ScreenToClient(g_hwnd, &at);
+        x = float(at.x), y = float(at.y);
+    }
+    // the picture in the middle of the window, D3D11Backend::BlitFrame
+    float aspect = app::FrameAspect(), pw = std::min(w, h * aspect), ph = pw / aspect;
+    x = (x - (w - pw) / 2) / pw;
+    y = (y - (h - ph) / 2) / ph;
+    return x >= 0 && x < 1 && y >= 0 && y < 1;
+}
+
+bool PointerMoved() {
+    float x, y;
+    int clicks;
+    static float was[2] = {};
+    if (Scripted(x, y, clicks)) {
+        bool moved = x != was[0] || y != was[1];
+        was[0] = x, was[1] = y;
+        return moved;
+    }
+    return g_moved.exchange(false);
+}
+
+int TakeClicks() {
+    float x, y;
+    int clicks;
+    static int was = 0;
+    if (Scripted(x, y, clicks)) {
+        clicks -= std::exchange(was, clicks);
+        if (clicks) g_keyboard = true;
+        return clicks;
+    }
+    return g_clicks.exchange(0);
+}
+
+bool PointerHeld() { return Active() && GetAsyncKeyState(VK_LBUTTON) < 0; }
+
+void Press(int button) {
+    if (button >= 0 && button < 14) g_press_ms[button] = GetTickCount64();
+}
+
+void PointerAsked() { g_asked_ms = GetTickCount64(); }
+
+void PointerInMenu() { g_taken_ms = GetTickCount64(); }
 
 bool Capturing() { return GetTickCount64() - g_capture_ms < kCaptureMs; }
 
@@ -323,6 +438,7 @@ void Bind(size_t action, int vk) {
             if (i == action || keys.size() != had) Opt().keys[kActions[i].action.id] = Join(keys);
         }
     }
+    g_revision++;
     app::Save();
 }
 
@@ -335,6 +451,7 @@ void ResetBindings() {
 void Restore(size_t action) {
     if (action >= kCount) return;
     std::lock_guard lock(g_lock);
+    g_revision++;
     g_binds[action] = Parse(kActions[action].action.defaults);
     Opt().keys.erase(kActions[action].action.id);
     for (size_t i = 0; i < kCount; i++) {
@@ -347,6 +464,7 @@ void Restore(size_t action) {
 
 void LoadBindings() {
     std::lock_guard lock(g_lock);
+    g_revision++;
     for (size_t i = 0; i < kCount; i++) {
         auto it = Opt().keys.find(kActions[i].action.id);
         g_binds[i] = Parse(it != Opt().keys.end() ? it->second : kActions[i].action.defaults);

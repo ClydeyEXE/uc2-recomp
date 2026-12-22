@@ -8,6 +8,8 @@ namespace uc::settings {
 
 enum class Page { Hub, Display, Graphics, Controls, Game, MoveKeys, CombatKeys, OtherKeys, Count };
 
+inline constexpr const char* kBrightness = "BRIGHTNESS";  // the row a reference picture is shown for
+
 struct Row {
     const char* name;
     const char* hint;

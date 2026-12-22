@@ -1,17 +1,37 @@
 // UC_CONSOLE: a file whose text is run as a console command each time it changes, for tests that change map in one run
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "game/recomp_menu.h"
 #include "game/script.h"
+
+// "node n yaw pitch": the player to the level's nth path node, looking that way (65536 a turn)
+static void GoToNode(X86Context& ctx, const char* text) {
+    unsigned want = 0;
+    int yaw = 0, pitch = 0;
+    std::sscanf(text, "%u %d %d", &want, &yaw, &pitch);
+    uint32_t player = uc::ue::LocalPlayer(), pawn = uc::ue::Get<uint32_t>(player, "Pawn"), node = 0;
+    unsigned n = 0;
+    for (uint32_t i = 0; i < uc::ue::ObjectCount(); i++) {
+        uint32_t o = uc::ue::Object(i);
+        if (!o || !uc::ue::IsA(o, "NavigationPoint") || !uc::ue::Get<uint32_t>(o, "Region")) continue;
+        if (n++ == want) node = o;
+    }
+    LOGI("uc: node %u of %u: %08X", want, n, node);
+    if (!node || !pawn) return;
+    struct { float at[3]; int turn[3]; } to{{}, {pitch, yaw, 0}};
+    std::memcpy(to.at, uc::ue::At<float>(node + uc::ue::Offset(node, "Location")), sizeof(to.at));
+    uc::ue::Call(ctx, player, "ClientSetLocation", &to, sizeof(to));
+}
 
 void uc::ConsoleTick(X86Context& ctx) {
     static const char* path = std::getenv("UC_CONSOLE");
     if (!path) return;
     static int frame = 0;
     static std::string last;
-    if (++frame % 60) return;
+    if (++frame % 6) return;
     std::FILE* f = std::fopen(path, "rb");
     if (!f) return;
     char text[256]{};
@@ -29,6 +49,8 @@ void uc::ConsoleTick(X86Context& ctx) {
             uint32_t pawn = uc::ue::Get<uint32_t>(uc::ue::LocalPlayer(), "Pawn");
             uc::ue::Set(pawn, (std::string(kind) + "Amount").c_str(), uc::ue::Get<float>(pawn, (std::string("Max") + kind).c_str()));
         }
+    else if (command.starts_with("node "))
+        GoToNode(ctx, command.c_str() + 5);
     else
         uc::ue::Invoke(ctx, uc::ue::LocalPlayer(), "ConsoleCommand", {{"Command", command}});
 }
