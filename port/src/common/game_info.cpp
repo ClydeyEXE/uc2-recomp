@@ -148,6 +148,7 @@ const app::GameInfo app::kGame = {
                 {"colour_blind", nullptr, &uc::Opt().colour_blind},
                 {"fps_counter", &uc::Opt().fps_counter, nullptr},
                 {"skip_intros", &uc::Opt().skip_intros, nullptr},
+                {"menu_animations", nullptr, &uc::Opt().menu_animations},
                 {"invert_mouse", &uc::Opt().invert_mouse, nullptr},
                 {"vibration", &uc::Opt().vibration, nullptr}},
     .load = uc::Load,

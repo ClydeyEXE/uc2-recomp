@@ -522,6 +522,35 @@
       "defaults": {
         "skip_intros": "false"
       }
+    },
+    {
+      "id": "menu_animations",
+      "label": "Menu Animations",
+      "group": "Game",
+      "help": "How fast the menus slide and fade.",
+      "choices": [
+        {
+          "label": "Normal",
+          "set": {
+            "menu_animations": "0"
+          }
+        },
+        {
+          "label": "Fast",
+          "set": {
+            "menu_animations": "1"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "menu_animations": "2"
+          }
+        }
+      ],
+      "defaults": {
+        "menu_animations": "0"
+      }
     }
   ]
 }

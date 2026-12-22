@@ -19,6 +19,7 @@ struct Options {
     uint32_t colour_blind = 0; // 0 off, 1 protanopia, 2 deuteranopia, 3 tritanopia
     bool fps_counter = false;
     bool skip_intros = false;
+    uint32_t menu_animations = 0;  // 0 the game's own, 1 fast, 2 none
     float mouse_sensitivity = 1.0f;
     bool invert_mouse = false;
     bool vibration = true;

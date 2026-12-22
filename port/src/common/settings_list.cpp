@@ -272,7 +272,9 @@ std::vector<Row> Rows(Page page) {
         case Page::Graphics: return GraphicsRows();
         case Page::Controls: return ControlRows();
         case Page::Game:
-            return {Switch("SKIP INTROS", "START AT THE TITLE SCREEN", &Opt().skip_intros, false)};
+            return {Switch("SKIP INTROS", "START AT THE TITLE SCREEN", &Opt().skip_intros, false),
+                    Numbers("MENU ANIMATIONS", "HOW FAST THE MENUS SLIDE AND FADE", &Opt().menu_animations,
+                            {{0, "NORMAL"}, {1, "FAST"}, {2, "OFF"}}, 0)};
         case Page::MoveKeys:
             return KeyRows({"move_forward", "move_back", "strafe_left", "strafe_right", "jump", "lock_on", "camera"});
         case Page::CombatKeys: return KeyRows({"fire", "alt_fire", "next_weapon", "melee", "combo", "taunt"});

@@ -122,6 +122,8 @@ void InitOptions(ScriptCall& call) {
             line.widget = uc::ue::Clone(call.ctx, option, call.frame);
             if (!line.widget) continue;
             uc::ue::Set(line.widget, "WinWidth", Get<float>(option, "WinWidth") * kWider);  // room for longer values
+            uc::ue::Set<uint8_t>(line.widget, "ItemAlignment", 0);  // the values start in one column
+            uc::ue::SetBool(line.widget, "bAlignArrows", false);
             for (const char* arrow : {"img_Prev", "img_Next"}) {
                 uint32_t image = uc::ue::Clone(call.ctx, Get<uint32_t>(option, arrow), call.frame);
                 if (image) uc::ue::Repoint(image, option, line.widget);
