@@ -170,3 +170,10 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
 28. **A source build failed on a missing header.** New files in `port/sdk` were left out of the patch, because
     `port/commit.sh` committed changed files only. Building from a clean copy with `Setup.cmd` found it: do that before
     a release.
+29. **Look was upside down on a controller after the tutorial.** Its view lesson turns the setting over at each pull of a
+    trigger and saves it, and a mouse button is a trigger there. Mouse look has its own setting, so nothing showed until
+    a controller was picked up. Mouse buttons no longer turn it over.
+30. **The hum of flag bases and torches was too strong.** The port left out DirectSound's `SetFilter`, which 15 ambient
+    sounds use as a parametric equalizer to cut a band at 84-145 Hz. Its gain is stored less one in 1/8192, so -8192 takes the
+    band out. The width of the band is our guess. Music and a 3-bot match are within about 2 dB of the old port's
+    captures.

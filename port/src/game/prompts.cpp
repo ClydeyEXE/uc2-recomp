@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 #pragma comment(lib, "gdiplus")
 
 #include "common/mouse_keyboard.h"
@@ -57,7 +58,7 @@ struct Place {
 using Places = std::array<Place, kCount>;
 std::mutex g_lock;
 Places g_places;
-std::atomic<uint32_t> g_epoch{1};
+std::atomic<uint32_t> g_epoch{1}, g_font_version{0};
 
 std::string First(const std::string& id, bool menu) {
     size_t n;
@@ -77,8 +78,9 @@ std::string First(const std::string& id, bool menu) {
 }
 
 // what is on the screen where a symbol's keys depend on it
-enum State { kPlay, kPowers, kTaunts, kMenu, kStates };
+enum State { kPlay, kPowers, kTaunts, kMenu, kPad, kStates };
 State Now() {
+    if (!keys::KeyboardActive()) return kPad;
     if (MenuShown()) return kMenu;
     keys::Showing showing = keys::NowShowing();
     if (keys::Finishing() || showing == keys::Showing::Nothing) return kPlay;
@@ -248,6 +250,12 @@ struct Painter {
         gp::RectF inner(r.X + r.Width * in, r.Y + r.Height * 0.22f, r.Width * (1 - 2 * in), r.Height * 0.56f);
         Text(text, inner);
     }
+    // a controller's shoulder button, where the console's had its white and black ones
+    void Shoulder(const wchar_t* text, gp::RectF r) {
+        gp::RectF b(r.X, r.Y + r.Height * 0.19f, r.Width, r.Height * 0.62f);
+        Box(b, b.Height * 0.3f, std::max(r.Width * 0.045f, 2.0f));
+        Text(text, {b.X + b.Width * 0.18f, b.Y + b.Height * 0.2f, b.Width * 0.64f, b.Height * 0.6f});
+    }
     // forward, left, back, right as they lie on a keyboard
     void Four(const std::array<std::string, 4>& keys, gp::RectF r) {
         float s = r.Width * 0.32f, gap = r.Width * 0.02f, y = r.Y + r.Height / 2;
@@ -258,6 +266,30 @@ struct Painter {
 
 // of a button's texture the disc fills the middle two thirds
 constexpr Place kAlone{4, 4, 24, 24};
+
+// the font's own texture, for the letters a controller keeps
+std::vector<uint8_t> g_font;  // premultiplied BGRA, under g_lock
+
+void KeepFont(const uint8_t* bytes) {
+    std::vector<uint8_t> out(size_t(kSide) * kSide * 4);
+    for (uint32_t y = 0; y < kSide; y++)
+        for (uint32_t x = 0; x < kSide; x++) {
+            const uint8_t* block = bytes + (y / 4 * (kSide / 4) + x / 4) * 16;
+            int a = (block[y % 4 * 2 + x % 4 / 2] >> (x % 2 * 4) & 15) * 17;
+            int c0 = block[8] | block[9] << 8, c1 = block[10] | block[11] << 8, pick = block[12 + y % 4] >> (x % 4 * 2) & 3;
+            uint8_t* to = &out[(size_t(y) * kSide + x) * 4];
+            auto mix = [&](int from, int bits) {
+                int top = (1 << bits) - 1, p = (c0 >> from & top) * 255 / top, q = (c1 >> from & top) * 255 / top;
+                int v = pick == 0 ? p : pick == 1 ? q : pick == 2 ? (2 * p + q) / 3 : (p + 2 * q) / 3;
+                return uint8_t(v * a / 255);
+            };
+            to[0] = mix(0, 5), to[1] = mix(5, 6), to[2] = mix(11, 5), to[3] = uint8_t(a);
+        }
+    std::lock_guard lock(g_lock);
+    if (out == g_font) return;
+    g_font = std::move(out);
+    g_font_version++;
+}
 
 void Paint(const Places* places, const char* alone, State state, app::Picture& out) {
     static const ULONG_PTR started = [] {
@@ -275,10 +307,31 @@ void Paint(const Places* places, const char* alone, State state, app::Picture& o
         g.SetPixelOffsetMode(gp::PixelOffsetModeHalf);
         g.Clear(gp::Color(0, 0, 0, 0));
         Painter paint{g};
+        if (state == kPad && places) {
+            std::vector<uint8_t> font;
+            {
+                std::lock_guard lock(g_lock);
+                font = g_font;
+            }
+            gp::Bitmap own(kSide, kSide, kSide * 4, PixelFormat32bppPARGB, font.data());
+            g.SetInterpolationMode(gp::InterpolationModeHighQualityBilinear);
+            g.DrawImage(&own, gp::Rect(0, 0, kSize, kSize), 0, 0, kSide, kSide, gp::UnitPixel);
+        }
         for (size_t i = 0; i < kCount; i++) {
             const Place& p = places ? (*places)[i] : kAlone;
             if (!p.w || (alone && *alone != kSymbols[i].letter)) continue;
             float w = float(p.w * kScale), h = float(p.h * kScale), s = std::min(w, h) - (alone ? 0 : 7.5f * kScale);  // the places overlap
+            if (state == kPad) {
+                bool left = kSymbols[i].letter == 'c';
+                if (!left && kSymbols[i].letter != 'b') continue;
+                gp::RectF at(float(p.u * kScale) + (w - s) / 2, float(p.v * kScale) + (h - s) / 2, s, s);
+                g.SetCompositingMode(gp::CompositingModeSourceCopy);
+                gp::SolidBrush none(gp::Color(0, 0, 0, 0));
+                g.FillRectangle(&none, gp::RectF(float(p.u * kScale), float(p.v * kScale), w, h));
+                g.SetCompositingMode(gp::CompositingModeSourceOver);
+                paint.Shoulder(left ? L"LB" : L"RB", at);
+                continue;
+            }
             paint.Key(Label(kSymbols[i], state),
                       {float(p.u * kScale) + (w - s) / 2, float(p.v * kScale) + (h - s) / 2, s, s});
         }
@@ -384,23 +437,25 @@ uint32_t Claim(uint32_t format, uint32_t w, uint32_t h, const uint8_t* bytes) {
     const auto &a = rgb[0], &b = rgb[1], &x = rgb[2], &y = rgb[3];
     bool font = over(a[1], a[0]) && over(a[1], a[2]) && over(b[0], b[1]) && over(b[0], b[2]) && over(x[2], x[0]) &&
            x[2] > x[1] && over(y[0], y[2]) && over(y[1], y[2]);
+    if (font) KeepFont(bytes);
     return font ? kLetters : 0;
 }
 
 const app::Picture* Picture(uint32_t id, uint32_t* version) {
-    if (!keys::KeyboardActive() || !id || id > app::kPictures) return nullptr;
+    if (!id || id > app::kPictures) return nullptr;
     struct Made {
         app::Picture picture;
-        uint32_t version = 0, epoch = 0, revision = 0;
+        uint32_t version = 0, epoch = 0, revision = 0, font = 0;
     };
     static Made all[app::kPictures][kStates];
     static uint32_t count = 0;
     // all at once, so that none is made in the middle of a fight
     for (int state = 0; state < kStates; state++) {
         Made& m = all[id - 1][state];
-        if (m.version && m.epoch == g_epoch && m.revision == keys::BindRevision()) continue;
+        if (m.version && m.epoch == g_epoch && m.revision == keys::BindRevision() && m.font == g_font_version) continue;
         m.epoch = g_epoch;
         m.revision = keys::BindRevision();
+        m.font = g_font_version;
         Places places;
         {
             std::lock_guard lock(g_lock);

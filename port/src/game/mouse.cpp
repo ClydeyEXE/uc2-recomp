@@ -67,4 +67,11 @@ static void PlayerInput(uc::ue::ScriptCall& call) {
     uc::ue::Set(player, "aLookUp", uc::ue::Get<float>(player, "aLookUp") + dy * k);
 }
 
-static const bool g_hooked = (uc::ue::Hook("UCPlayerInput", "PlayerInput", PlayerInput), true);
+// The tutorial has the player pull a trigger to turn the look stick upside down, and keeps it in the profile. A mouse
+// button is the trigger there, but the mouse has a setting of its own: nothing would show until a controller is used.
+static void InvertToggle(uc::ue::ScriptCall& call) {
+    if (!uc::keys::KeyboardActive() || call.object != uc::ue::LocalPlayer()) call.Original();
+}
+
+static const bool g_hooked = (uc::ue::Hook("UCPlayerInput", "PlayerInput", PlayerInput),
+                              uc::ue::Hook("PlayerController", "InvertMouseToggle", InvertToggle), true);

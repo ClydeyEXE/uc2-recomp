@@ -2591,7 +2591,7 @@ index 470aa49..aa1ded1 100644
 +    return 1;
 +}
 diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
-index 33ac3ba..6b30abc 100644
+index 33ac3ba..8940072 100644
 --- a/runtime/xdk/dsound.cpp
 +++ b/runtime/xdk/dsound.cpp
 @@ -10,6 +10,9 @@
@@ -2612,8 +2612,33 @@ index 33ac3ba..6b30abc 100644
  constexpr uint32_t kEarLength = 64;  // past the longest interaural delay, 31 samples
  
  // gain of each row on each mix bin
-@@ -248,6 +252,9 @@ struct Voice {
+@@ -224,6 +228,21 @@ struct Gains {
+     float bin[kRows][kBins];
+ };
+ 
++// The voice processor's parametric equalizer: a band around a frequency turned up or down, at the output rate. It is
++// the sound plus a gain less one times its band, so a gain of 0 takes the middle of the band out.
++struct Equalizer {
++    bool on = false;
++    float gain = 0;  // less one
++    float b = 0, a1 = 0, a2 = 0;  // band pass, 1 at its middle
++    float x[kMaxChannels][2] = {}, y[kMaxChannels][2] = {};
++    float Run(uint32_t c, float in) {
++        float band = b * (in - x[c][1]) - a1 * y[c][0] - a2 * y[c][1] + 1e-20f;
++        x[c][1] = x[c][0], x[c][0] = in;
++        y[c][1] = y[c][0], y[c][0] = band;
++        return in + gain * band;
++    }
++};
++
+ struct Voice {
+     uint32_t obj = 0;
+     bool stream = false;
+@@ -246,8 +265,12 @@ struct Voice {
+     std::deque<Packet> packets;
+     // levels
      float volume = 1, headroom = 1;
++    Equalizer eq;
      // DS3DVOICEDATA from the title's own 3D pass (XACT), used instead of the voice's 3D parameters when on
      bool use_data = false;
 +    // a DSBCAPS_MIXIN buffer has no sound of its own: it plays, at its own levels and place, the voices whose output it is
@@ -2622,7 +2647,7 @@ index 33ac3ba..6b30abc 100644
      uint32_t voice_data[14] = {};
      uint8_t nbins = 0, bin[8] = {};
      int32_t bin_mb[32] = {};  // by mix bin
-@@ -257,6 +264,7 @@ struct Voice {
+@@ -257,6 +280,7 @@ struct Voice {
      float room_rolloff = 0;
      std::vector<float> curve;  // rolloff
      bool is3d = false;
@@ -2630,7 +2655,7 @@ index 33ac3ba..6b30abc 100644
      uint32_t mode = 0;  // DS3DMODE: 1 head relative, 2 disabled
      float p[3] = {}, min_dist = 1, max_dist = 1e9f;
      Gains gain = {};  // the last block's gains, the next block ramps from them
-@@ -265,6 +273,10 @@ struct Voice {
+@@ -265,6 +289,10 @@ struct Voice {
      float itd = 0;
      float ear[kEarLength] = {};
      uint32_t ear_pos = 0;
@@ -2641,7 +2666,7 @@ index 33ac3ba..6b30abc 100644
      // ADPCM block cache: the block read last and the one read before it, a frame between two blocks reads both
      int64_t block[2] = {-1, -1};
      uint8_t last = 0;  // decoded[last] holds block[last]
-@@ -421,7 +433,9 @@ Gains SlotGains(const Voice& v) {
+@@ -421,7 +449,9 @@ Gains SlotGains(const Voice& v) {
          for (uint32_t s = k * per; s < (k + 1) * per && s < n; s++) {
              uint32_t b = bin[s];
              float level = Db(v.bin_mb[b]) * v.volume * v.headroom;
@@ -2652,7 +2677,7 @@ index 33ac3ba..6b30abc 100644
              g.bin[ChannelOfSlot(v, k, s)][b] += level;
          }
      }
-@@ -521,7 +535,9 @@ float Attenuation(const Voice& v, float dist) {
+@@ -521,7 +551,9 @@ float Attenuation(const Voice& v, float dist) {
  // DS3DVOICEDATA dwords: mB levels, pitch, I3DL2 levels and degrees
  constexpr uint32_t kDataDistance = 1;
  constexpr uint32_t kDataCone = 2;
@@ -2663,7 +2688,7 @@ index 33ac3ba..6b30abc 100644
  constexpr uint32_t kDataCentre = 6;
  constexpr uint32_t kDataDirect = 7;
  constexpr uint32_t kDataRoom = 8;
-@@ -529,16 +545,18 @@ constexpr uint32_t kDataPitch = 9;
+@@ -529,16 +561,18 @@ constexpr uint32_t kDataPitch = 9;
  constexpr uint32_t kDataAzimuth = 10;
  constexpr uint32_t kDataElevation = 11;
  
@@ -2687,7 +2712,7 @@ index 33ac3ba..6b30abc 100644
      return at;
  }
  
-@@ -595,12 +613,35 @@ void SplitEars(Gains& g) {
+@@ -595,12 +629,35 @@ void SplitEars(Gains& g) {
      }
  }
  
@@ -2724,7 +2749,7 @@ index 33ac3ba..6b30abc 100644
      if (!dsp::Loaded()) RouteWithoutImage(v, g);
      // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
      for (auto& row : g.bin) {
-@@ -712,24 +753,80 @@ std::optional<Cursor> BufferFrame(Voice& v) {
+@@ -712,24 +769,80 @@ std::optional<Cursor> BufferFrame(Voice& v) {
      return at;
  }
  
@@ -2809,7 +2834,11 @@ index 33ac3ba..6b30abc 100644
      double rate = double(v.freq ? v.freq : v.rate) / audio::kRate;
      v.block[v.last ^ 1] = -1;  // the title may have rewritten that block's memory since the last mix
      for (uint32_t i = 0; i < frames; i++) {
-@@ -744,9 +841,19 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+@@ -741,12 +854,23 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+             if (!(read >> c & 1)) continue;
+             float x = Sample(v, cursor->data, cursor->f, int(c));
+             row[c] = x + (Sample(v, cursor->next_data, cursor->next_f, int(c)) - x) * t;
++            if (v.eq.on) row[c] = v.eq.Run(c, row[c]);
          }
          if (ears) {
              v.itd += itd_step;
@@ -2830,7 +2859,7 @@ index 33ac3ba..6b30abc 100644
          }
          float* frame = bins + size_t(i) * kBins;
          for (Lane& lane : lanes) {
-@@ -757,6 +864,36 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+@@ -757,6 +881,36 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
      }
      v.gain = target;
      v.itd = itd;
@@ -2867,7 +2896,7 @@ index 33ac3ba..6b30abc 100644
  }
  
  void Render(float* out, uint32_t frames) {
-@@ -764,10 +901,12 @@ void Render(float* out, uint32_t frames) {
+@@ -764,10 +918,12 @@ void Render(float* out, uint32_t frames) {
      bins.assign(size_t(frames) * kBins, 0.0f);
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      for (auto& [obj, v] : g_voices) {
@@ -2881,8 +2910,35 @@ index 33ac3ba..6b30abc 100644
      // the speaker bins in their order, the output folds them for the device
      static_assert(kFrontLeft == 0 && kBackRight + 1 == audio::kChannels);
      for (uint32_t i = 0; i < frames; i++) {
-@@ -818,8 +957,16 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+@@ -816,10 +972,43 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+     if (v.tag != 1 && v.tag != 0x69) LOG_FIRST(8, "dsound: format tag %X not supported", v.tag);
+ }
  
++// DSFILTERDESC: mode, Q, then a frequency and a gain for each of two channels. The frequency is 2 sin(pi f / 48000) in
++// 1/4096 octaves, the gain (less one) in 1/8192: -8192 takes the band out. What the 3 bits of Q are is not known: taken
++// as doublings from 1.
++void SetEqualizer(Voice& v, uint32_t desc) {
++    constexpr uint32_t kParametric = 2;
++    uint32_t mode = desc ? R32(desc) : 0;
++    if (mode && mode != kParametric) LOG_FIRST(4, "dsound: filter mode %u not reproduced", mode);
++    Equalizer eq;
++    if (mode == kParametric) {
++        float half = std::min(std::exp2(float(int16_t(R32(desc + 8))) / 4096) / 2, 1.0f);
++        float w = 2 * std::asin(half), alpha = std::sin(w) / std::ldexp(2.0f, int(R32(desc + 4) & 7));
++        eq.gain = float(int16_t(R32(desc + 12))) / 8192;
++        eq.on = eq.gain != 0;
++        eq.b = alpha / (1 + alpha);
++        eq.a1 = -2 * std::cos(w) / (1 + alpha);
++        eq.a2 = (1 - alpha) / (1 + alpha);
++        LOG_FIRST(8, "dsound: equalizer at %.0f Hz, gain %.3f", w * audio::kRate / 6.2831853f, 1 + eq.gain);
++    }
++    if (eq.on && v.eq.on) {  // new settings, the same sound
++        std::memcpy(eq.x, v.eq.x, sizeof(eq.x));
++        std::memcpy(eq.y, v.eq.y, sizeof(eq.y));
++    }
++    v.eq = eq;
++}
++
  // DSMIXBINS: the voice's bins and their volumes
  void SetBins(Voice& v, uint32_t mixbins) {
 -    v.nbins = 0;  // none listed: front left and right
@@ -2900,7 +2956,7 @@ index 33ac3ba..6b30abc 100644
      uint32_t n = std::min<uint32_t>(R32(mixbins), 8), pairs = R32(mixbins + 4);
      for (uint32_t i = 0; i < n; i++) {
          v.bin[i] = R32(pairs + i * 8) & 31;
-@@ -908,6 +1055,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
+@@ -908,6 +1097,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
      v.obj = obj;
      uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
      ReadFormat(v, R32(desc + 12));
@@ -2909,7 +2965,19 @@ index 33ac3ba..6b30abc 100644
      SetBinsArg(v, R32(desc + 16));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1374,7 +1523,11 @@ BUFFER(SetRolloffCurve, 4) {
+@@ -1323,7 +1514,10 @@ BUFFER(SetFrequency, 2) {
+     v.freq = a[1];
+     return 0;
+ }
+-BUFFER(SetFilter, 2) { return 0; }
++BUFFER(SetFilter, 2) {
++    SetEqualizer(v, a[1]);
++    return 0;
++}
+ BUFFER(SetHeadroom, 2) {
+     v.headroom = Db(-int32_t(a[1]));
+     return 0;
+@@ -1374,7 +1568,11 @@ BUFFER(SetRolloffCurve, 4) {
      for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.curve.push_back(F32(R32(a[1] + i * 4)));
      return 0;
  }
@@ -2922,7 +2990,7 @@ index 33ac3ba..6b30abc 100644
  BUFFER(AddRef, 1) { return uint32_t(++v.refs); }
  BUFFER(GetVoiceProperties, 2) {
      WriteVoiceProps(v, a[1]);
-@@ -1419,6 +1572,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
+@@ -1419,6 +1617,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
      ReadFormat(v, R32(desc + 8));
      v.callback = R32(desc + 12);
      v.context = R32(desc + 16);
@@ -2930,11 +2998,16 @@ index 33ac3ba..6b30abc 100644
      SetBinsArg(v, R32(desc + 20));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1536,7 +1690,10 @@ STREAM(SetFrequency, 2) {
+@@ -1535,8 +1734,14 @@ STREAM(SetFrequency, 2) {
+     v.freq = a[1];
      return 0;
  }
- STREAM(SetFilter, 2) { return 0; }
+-STREAM(SetFilter, 2) { return 0; }
 -STREAM(SetOutputBuffer, 2) { return 0; }  // the voice keeps its own mix bins
++STREAM(SetFilter, 2) {
++    SetEqualizer(v, a[1]);
++    return 0;
++}
 +STREAM(SetOutputBuffer, 2) {
 +    v.output = a[1];
 +    return 0;
