@@ -345,3 +345,7 @@ on_true = 0x2557DB
 at = 0x255FAF
 call = "NoOnlineScreen"
 on_true = 0x255FB4
+
+[[hook]]  # after the left stick's axes, before the look stick's: the mouse's, on the engine's own mouse axes
+at = 0x2F906
+call = "MouseAxes"

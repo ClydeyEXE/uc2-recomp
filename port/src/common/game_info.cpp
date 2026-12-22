@@ -5,14 +5,24 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <toml++/toml.hpp>
+
 #include "app/app.h"
+#include "common/mouse_keyboard.h"
+#include "common/options.h"
 #include "core/input.h"
+#include "game/movies.h"
 
 // UC_PAD: a file with the buttons in hex (the pad's own bits, face buttons A B X Y from 0x100), then optionally the
 // sticks' lx ly rx ry
 static void ScriptedPad(int port, input::Pad& pad) {
     static const char* path = std::getenv("UC_PAD");
-    if (!path || port != 0) return;
+    if (port != 0) return;
+    if (!path) {
+        pad.connected = true;  // the keyboard's
+        uc::keys::Join(pad);
+        return;
+    }
     static ULONGLONG read = 0;
     static unsigned held = 0;
     static int stick[4] = {};
@@ -40,7 +50,67 @@ static void ScriptedPad(int port, input::Pad& pad) {
     pad.rx = int16_t(stick[2]);
     pad.ry = int16_t(stick[3]);
     for (int i = 0; i < 8; i++) pad.analog[i] = buttons >> (8 + i) & 1 ? 255 : 0;
+    static const bool keys = std::getenv("UC_KEYS_ANY") != nullptr;
+    if (keys) uc::keys::Join(pad);
 }
+
+namespace uc {
+
+Options& Opt() {
+    static Options o;
+    return o;
+}
+
+namespace {
+
+bool g_read = false;  // there was a settings file
+
+void Load(const void* table) {
+    const toml::table& t = *static_cast<const toml::table*>(table);
+    Options& o = Opt();
+    g_read = true;
+    o.monitor = t["monitor"].value_or(o.monitor);
+    o.mouse_sensitivity = float(std::clamp(t["mouse_sensitivity"].value_or(double(o.mouse_sensitivity)), 0.1, 10.0));
+    if (const toml::table* keys = t["keys"].as_table())
+        for (auto&& [id, value] : *keys)
+            if (auto v = value.value<std::string>()) o.keys[std::string(id.str())] = *v;
+}
+
+void Save(void* table) {
+    toml::table& t = *static_cast<toml::table*>(table);
+    const Options& o = Opt();
+    t.insert_or_assign("monitor", o.monitor);
+    t.insert_or_assign("mouse_sensitivity", double(o.mouse_sensitivity));
+    toml::table keys;
+    for (const auto& [id, value] : o.keys) keys.insert(id, value);
+    t.insert_or_assign("keys", keys);
+}
+
+// after the settings load, before the window
+void Init() {
+    app::Settings& s = app::Get();
+    s.hdr_output = false;
+    keys::LoadBindings();
+    if (g_read) return;
+    s.renderer = app::Renderer::D3D11;
+    s.fps_cap = app::kFpsCapRefresh;
+    s.vsync = false;
+    s.custom_textures = false;
+}
+
+constexpr uint32_t kApplyDisplay = WM_APP + 1;  // the host's, main.cpp
+
+bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+    if (msg == WM_CREATE || msg == kApplyDisplay) MoveToMonitor(hwnd);
+    return keys::Message(hwnd, msg, wp, lp, result);
+}
+
+void Rumble(int port, uint16_t& left, uint16_t& right) {
+    if (!Opt().vibration || (port == 0 && keys::KeyboardActive())) left = right = 0;
+}
+
+}  // namespace
+}  // namespace uc
 
 const app::GameInfo app::kGame = {
     .title = L"UC2 A/B prototype",
@@ -51,16 +121,25 @@ const app::GameInfo app::kGame = {
     .splash = L"splash",
     .missing = L"Put the game in the assets folder.",
     .images = {{"default.xbe", "Game"}},
-    .options = {},
-    .load = nullptr,
-    .save = nullptr,
-    .init = nullptr,
+    .options = {{"aspect_ratio", nullptr, &uc::Opt().aspect},
+                {"field_of_view", nullptr, &uc::Opt().fov},
+                {"anti_aliasing", nullptr, &uc::Opt().msaa},
+                {"fps_counter", &uc::Opt().fps_counter, nullptr},
+                {"skip_intros", &uc::Opt().skip_intros, nullptr},
+                {"invert_mouse", &uc::Opt().invert_mouse, nullptr},
+                {"vibration", &uc::Opt().vibration, nullptr}},
+    .load = uc::Load,
+    .save = uc::Save,
+    .init = uc::Init,
     .loaded = nullptr,
-    .window = nullptr,
-    .message = nullptr,
-    .ui = nullptr,
+    .window = uc::keys::Start,
+    .message = uc::Message,
+    .ui = uc::DrawUi,
     .pad = ScriptedPad,
-    .rumble = nullptr,
+    .rumble = uc::Rumble,
+    .frame_aspect = [] { return uc::MoviePlaying() ? 4.0f / 3 : uc::Aspect(); },
+    .samples = [] { return uc::Opt().msaa; },
+    .draw_aspect = uc::Aspect,
     .hrtf_index = 0x311D40,
     .hrtf_taps = 0x300780,
 };

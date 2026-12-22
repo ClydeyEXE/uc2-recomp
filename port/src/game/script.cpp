@@ -1,0 +1,120 @@
+#include "game/script.h"
+
+#include <windows.h>
+
+#include <vector>
+using namespace kernel;
+
+namespace uc::ue {
+
+namespace {
+constexpr uint32_t kReturnValue = 0x400, kParam = 0x80;  // property flags
+constexpr uint32_t kParmsSize = 0x66, kPropertyFlags = 0x38, kOffset = 0x40, kNext = 0x30, kChildren = 0x34;
+
+struct Hooked {
+    const char* type;
+    const char* function;
+    Handler handler;
+    uint32_t node = 0;
+};
+std::vector<Hooked>& Hooks() {
+    static std::vector<Hooked> h;
+    return h;
+}
+uint64_t g_filter = 0;  // of the hooked functions' addresses: most calls stop there
+uint64_t Bit(uint32_t node) { return 1ull << (node >> 4 & 63); }
+}  // namespace
+
+}  // namespace uc::ue
+
+X86_EXTERN_FUNC(__imp__sub_00044590);
+
+void uc::ue::ScriptCall::Original() {
+    uint32_t esp = ctx.esp;
+    ctx.esp -= 12;
+    W32(ctx.esp, 0xFFFFFFF0u);
+    W32(ctx.esp + 4, frame);
+    W32(ctx.esp + 8, result);
+    ctx.ecx = object;
+    __imp__sub_00044590(ctx, g_base);
+    ctx.esp = esp;
+}
+uint32_t uc::ue::ScriptCall::R32Of(uint32_t property) { return R32(property + kOffset); }
+
+// runs a script function's code: (object in ecx; frame: vtable, function, object, code, locals; result)
+X86_FUNC(sub_00044590) {
+    using namespace uc::ue;
+    uint32_t frame = R32(ctx.esp + 4), node = R32(frame + 4);
+    if (g_filter & Bit(node))
+        for (const Hooked& h : Hooks())
+            if (h.node == node) {
+                ScriptCall call{ctx, ctx.ecx, node, frame, R32(ctx.esp + 8), R32(frame + 0x10)};
+                uint32_t ebx = ctx.ebx, esi = ctx.esi, edi = ctx.edi, ebp = ctx.ebp, esp = ctx.esp;
+                h.handler(call);
+                ctx.ebx = ebx, ctx.esi = esi, ctx.edi = edi, ctx.ebp = ebp;
+                ctx.esp = esp + 12;
+                return;
+            }
+    __imp__sub_00044590(ctx, base);
+}
+
+namespace uc::ue {
+
+void Hook(const char* type, const char* function, Handler handler) { Hooks().push_back({type, function, handler}); }
+
+void UpdateHooks() {
+    static ULONGLONG next = 0;
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 250;
+    uint64_t filter = 0;
+    for (Hooked& h : Hooks()) {
+        uint32_t type = FindClass(h.type);
+        h.node = type ? OwnFunction(type, h.function) : 0;
+        if (h.node) filter |= Bit(h.node);
+    }
+    g_filter = filter;
+}
+
+uint32_t Invoke(X86Context& ctx, uint32_t object, const char* function, std::initializer_list<Param> params,
+                uint32_t type) {
+    uint32_t f = object ? Property(type ? type : Class(object), function) : 0;
+    if (!f) return 0;
+    struct {
+        uint32_t eax, ecx, edx, ebx, esi, edi, ebp, esp;
+    } saved{ctx.eax, ctx.ecx, ctx.edx, ctx.ebx, ctx.esi, ctx.edi, ctx.ebp, ctx.esp};
+    // strings and parameters below what the title has on its stack
+    uint32_t top = ctx.esp - 64;
+    uint32_t bytes = (R16(f + kParmsSize) + 31u) & ~15u, result_at = 0;
+    for (const Param& p : params) top -= p.kind == Param::String ? (uint32_t(p.text.size()) + 16) & ~3u : 0;
+    uint32_t at = (top - bytes) & ~15u, text = top;
+    std::memset(At<void>(at), 0, bytes);
+    for (uint32_t p = R32(f + kChildren); p; p = R32(p + kNext)) {
+        uint32_t flags = R32(p + kPropertyFlags);
+        if (!(flags & kParam)) continue;
+        if (flags & kReturnValue) result_at = at + R32(p + kOffset);
+        for (const Param& given : params) {
+            if (_stricmp(given.name, Name(p))) continue;
+            uint32_t to = at + R32(p + kOffset);
+            if (given.kind == Param::String) {
+                uint32_t n = uint32_t(given.text.size()) + 1;
+                std::memcpy(At<char>(text), given.text.c_str(), n);
+                W32(to, n > 1 ? text : 0), W32(to + 4, n > 1 ? n : 0), W32(to + 8, n > 1 ? n : 0);
+                text += (n + 15) & ~3u;
+            } else if (std::strcmp(Name(Class(p)), "ByteProperty") == 0) {
+                *At<uint8_t>(to) = uint8_t(given.value);
+            } else {
+                W32(to, given.value);
+            }
+        }
+    }
+    ctx.esp = at;
+    ctx.ecx = object;
+    CallGuest(ctx, kProcessEvent, {f, at, 0});
+    uint32_t result = result_at ? R32(result_at) : 0;
+    ctx.eax = saved.eax, ctx.ecx = saved.ecx, ctx.edx = saved.edx, ctx.ebx = saved.ebx, ctx.esi = saved.esi;
+    ctx.edi = saved.edi, ctx.ebp = saved.ebp, ctx.esp = saved.esp;
+    return result;
+}
+
+}  // namespace uc::ue

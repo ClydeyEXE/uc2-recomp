@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "common/options.h"
 #include "xdk/hle.h"
 using namespace kernel;
 
@@ -69,9 +70,21 @@ X86_FUNC(sub_0003D930) {  // Rand(frame, result)
 }
 X86_EXTERN_FUNC(__imp__sub_00266885);
 X86_FUNC(sub_00266885) {  // Sleep(ms): the boot logos' two
+    static const bool script = std::getenv("UC_SPAWN") != nullptr;
+    LOG_FIRST(1, "uc: guest base %llX", (unsigned long long)uintptr_t(g_base));
     uint32_t ret = R32(ctx.esp);
-    if (ret == 0x19CED || ret == 0x19D1C) W32(ctx.esp + 4, 0);
+    bool boot = ret == 0x19CED || ret == 0x19D1C;
+    if (boot && (uc::Opt().skip_intros || script)) W32(ctx.esp + 4, 0);
     __imp__sub_00266885(ctx, base);
+}
+
+X86_EXTERN_FUNC(__imp__sub_0002EE50);
+X86_FUNC(sub_0002EE50) {  // the boot code's movie player, (player in ecx): the logos, to their end
+    if (uc::Opt().skip_intros) {
+        ctx.esp += 4;
+        return;
+    }
+    __imp__sub_0002EE50(ctx, base);
 }
 
 bool ReadSampleTime(X86Context& ctx, uint8_t* base);
