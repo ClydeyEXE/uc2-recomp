@@ -302,7 +302,7 @@ index 2828eac..6bd8efa 100644
  // shaders and pipeline keys
  DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 1c8b616..9e50957 100644
+index 1c8b616..12a64e5 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
 @@ -32,6 +32,8 @@
@@ -314,7 +314,7 @@ index 1c8b616..9e50957 100644
  #include "gpu/texturedumper.h"
  #include "kernel/kernel.h"
  #include "kernel/memory.h"
-@@ -153,6 +155,12 @@ struct Target : TargetBase {
+@@ -153,6 +155,13 @@ struct Target : TargetBase {
      // a copy read by draws that sample the target they render to
      ComPtr<ID3D11Texture2D> fb;
      ComPtr<ID3D11ShaderResourceView> fb_srv;
@@ -324,10 +324,11 @@ index 1c8b616..9e50957 100644
 +    ComPtr<ID3D11DepthStencilView> settled_dsv;  // depth
 +    uint32_t samples = 1;
 +    bool unsettled = false;
++    uint64_t used = 0;  // the frame it was last drawn to or read
  };
  
  struct Tex {
-@@ -258,6 +266,7 @@ private:
+@@ -258,6 +267,7 @@ private:
      bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
      bool EnsureOutTargets();
      void DrawHdr10Frame(Target* t);
@@ -335,7 +336,7 @@ index 1c8b616..9e50957 100644
      void CreateBuffers();
      void CreatePassStates();
  
-@@ -281,6 +290,8 @@ private:
+@@ -281,6 +291,8 @@ private:
      void UploadTarget(Target& t, const Surface& s);
      ComPtr<ID3D11ShaderResourceView> CreatePixelTexture(const std::vector<uint8_t>& px, uint32_t pitch, uint32_t w,
                                                          uint32_t h);
@@ -344,7 +345,7 @@ index 1c8b616..9e50957 100644
      ID3D11ShaderResourceView* Feedback(Target& t);
      float TargetScale() const;  // host pixels per console pixel of the bound target
  
-@@ -338,7 +349,7 @@ private:
+@@ -338,7 +350,7 @@ private:
          uint32_t dst_points;
          float kx = 1, ky = 1;  // Copy's src_kx, src_ky
      };
@@ -353,7 +354,15 @@ index 1c8b616..9e50957 100644
      void CopyByRegion(const Target& src_t, Target& dst_t, const CopyList& l);
  
      // Present, in call order, each callee right after its caller
-@@ -393,6 +404,7 @@ private:
+@@ -350,6 +362,7 @@ private:
+     void RenderUi();
+     void PollLate();
+     void ReleaseOldTextures();
++    void ReleaseOldTargets();
+     void CountFps();
+     void ApplySettings();
+ 
+@@ -393,6 +406,7 @@ private:
  
      // vertices and indices in one ring, constants per draw
      ComPtr<ID3D11Buffer> ring_;
@@ -361,7 +370,7 @@ index 1c8b616..9e50957 100644
      UINT ring_pos_ = kRingBytes;  // the first write discards
      ComPtr<ID3D11Buffer> vsc_cb_;
      ComPtr<ID3D11Buffer> dc_cb_;
-@@ -435,6 +447,9 @@ private:
+@@ -435,6 +449,9 @@ private:
      uint32_t guest_w_ = 640;
      uint32_t guest_h_ = 480;
      float scale_ = 1.0f;
@@ -371,7 +380,7 @@ index 1c8b616..9e50957 100644
  
      ComPtr<ID3D11Texture2D> lut_;
      ComPtr<ID3D11ShaderResourceView> lut_srv_;
-@@ -501,6 +516,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
+@@ -501,6 +518,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
      if (!CreateDevice()) return false;
      if (!CreateSwapChain(hwnd)) return false;
      CreateBackBufferView();
@@ -379,7 +388,7 @@ index 1c8b616..9e50957 100644
      CreateBuffers();
      CreatePassStates();
      {
-@@ -509,6 +525,9 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
+@@ -509,6 +527,9 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
          ready_ = ImGui_ImplDX11_Init(dev_.Get(), ctx_.Get());
      }
      scale_ = app::RenderScale(guest_h_);
@@ -389,7 +398,7 @@ index 1c8b616..9e50957 100644
      texturedumper::Update();
      LOGI("d3d11: %ux%u guest, %ux%u window, render scale %.3f", width, height, bb_w_, bb_h_, scale_);
      return true;
-@@ -516,6 +535,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
+@@ -516,6 +537,7 @@ bool D3D11Backend::Init(uint32_t width, uint32_t height) {
  
  // another renderer may take the window next: the swap chain goes before the context lets go of it
  D3D11Backend::~D3D11Backend() {
@@ -397,7 +406,7 @@ index 1c8b616..9e50957 100644
      if (ready_) {
          std::lock_guard lock(app::UiLock());
          ImGui_ImplDX11_Shutdown();
-@@ -563,6 +583,9 @@ bool D3D11Backend::CreateDevice() {
+@@ -563,6 +585,9 @@ bool D3D11Backend::CreateDevice() {
      BOOL tear = FALSE;
      if (SUCCEEDED(factory_.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof(tear));
      tearing_ = tear;
@@ -407,7 +416,7 @@ index 1c8b616..9e50957 100644
      return true;
  }
  
-@@ -595,6 +618,20 @@ void D3D11Backend::CreateBackBufferView() {
+@@ -595,6 +620,20 @@ void D3D11Backend::CreateBackBufferView() {
      dev_->CreateRenderTargetView(bb.Get(), nullptr, &bb_rtv_);
  }
  
@@ -428,7 +437,7 @@ index 1c8b616..9e50957 100644
  void D3D11Backend::CreateBuffers() {
      D3D11_BUFFER_DESC bd{};
      bd.Usage = D3D11_USAGE_DYNAMIC;
-@@ -707,6 +744,7 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
+@@ -707,6 +746,7 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
@@ -436,7 +445,27 @@ index 1c8b616..9e50957 100644
      return code.Get();
  }
  
-@@ -810,6 +848,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -784,6 +824,7 @@ Target* D3D11Backend::FindTarget(const Surface& s, bool depth) {
+     auto it = targets_.find(SizedTargetKey(data, depth, gw, gh));
+     if (it == targets_.end() || it->second.gw != gw || it->second.gh != gh) return nullptr;
+     UpdateTargetUsed(data);
++    it->second.used = presents_;
+     return &it->second;
+ }
+ 
+@@ -797,7 +838,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+     uint64_t key = SizedTargetKey(data, depth, gw, gh);
+     UpdateTargetUsed(data);
+     auto it = targets_.find(key);
+-    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
++    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) {
++        it->second.used = presents_;
++        return &it->second;
++    }
+     if (it != targets_.end()) {
+         if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
+         targets_.erase(it);
+@@ -810,19 +854,71 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
      g_perf.targets++;
      t.data = data;
      t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
@@ -446,8 +475,10 @@ index 1c8b616..9e50957 100644
 +    LOG_FIRST(40, "uc: target %08X %ux%u bytes %X", data, gw, gh, t.bytes);
      t.epoch = DirtyEpoch(data);
      t.sig = MemSig(data, t.bytes);
++    t.used = presents_;
      auto& ref = targets_[key] = std::move(t);
-@@ -818,11 +860,58 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+     return &ref;
+ }
  
  // the host texture of a new target, at render scale
  bool D3D11Backend::CreateTargetResource(Target& t) {
@@ -508,7 +539,7 @@ index 1c8b616..9e50957 100644
  }
  
  // the target's views, cleared as a new Direct3D 12 target starts
-@@ -836,12 +925,24 @@ bool D3D11Backend::CreateTargetViews(Target& t) {
+@@ -836,12 +932,24 @@ bool D3D11Backend::CreateTargetViews(Target& t) {
          dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
          if (FAILED(dev_->CreateDepthStencilView(t.res.Get(), &dv, &t.dsv))) return false;
          sv.Format = kDepthRead;
@@ -534,7 +565,7 @@ index 1c8b616..9e50957 100644
      }
      return SUCCEEDED(dev_->CreateShaderResourceView(t.res.Get(), &sv, &t.srv));
  }
-@@ -876,6 +977,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
+@@ -876,6 +984,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
  // CPU pixels of a color surface into its host target, scaled
  void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
      g_perf.rtups++;
@@ -542,7 +573,7 @@ index 1c8b616..9e50957 100644
      TextureDesc d;
      if (!Describe(s.header, d) || Format(d.format).depth) return;
      std::vector<uint8_t> px;
-@@ -892,6 +994,7 @@ void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
+@@ -892,6 +1001,7 @@ void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
      ComPtr<ID3D11ShaderResourceView> tex = CreatePixelTexture(px, pitch, d.width, d.height);
      if (!tex) return;
      SetBlitTarget(t.rtv.Get(), t.w, t.h);
@@ -550,7 +581,7 @@ index 1c8b616..9e50957 100644
      float uv[4] = {0, 0, 1, 1};
      Blit(tex.Get(), uv, {.alpha = true, .mul = 1 / t.range, .rtv = t.fmt, .over = over});
      t.epoch = DirtyEpoch(t.data);
-@@ -905,6 +1008,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
+@@ -905,6 +1015,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
          if (FAILED(dev_->CreateTexture2D(&td, nullptr, &t.fb))) return nullptr;
          dev_->CreateShaderResourceView(t.fb.Get(), nullptr, &t.fb_srv);
      }
@@ -558,7 +589,7 @@ index 1c8b616..9e50957 100644
      ctx_->CopyResource(t.fb.Get(), t.res.Get());
      return t.fb_srv.Get();
  }
-@@ -912,7 +1016,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
+@@ -912,7 +1023,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
  float D3D11Backend::TargetScale() const {
      const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
      if (!t || !t->gw) return 1;
@@ -567,7 +598,7 @@ index 1c8b616..9e50957 100644
  }
  
  constexpr uint64_t kDepthCopyKey = ~0ull;  // DepthCopy's shaders in passes_
-@@ -935,7 +1039,9 @@ bool D3D11Backend::DepthCopy(const State& s) {
+@@ -935,7 +1046,9 @@ bool D3D11Backend::DepthCopy(const State& s) {
      Target& dst = di->second;
      Target& src = si->second;
      if (cap_.file) fprintf(cap_.file, "%04u depth copy %08X to %08X\n", cap_.i++, src.data, dst.data);
@@ -577,7 +608,7 @@ index 1c8b616..9e50957 100644
      bound_rt_ = bound_ds_ = nullptr;
      SetFullViewport(dst.w, dst.h);
      ID3D11ShaderResourceView* view = src.srv.Get();
-@@ -951,13 +1057,14 @@ bool D3D11Backend::DepthCopy(const State& s) {
+@@ -951,13 +1064,14 @@ bool D3D11Backend::DepthCopy(const State& s) {
  bool D3D11Backend::BindTargets(const State& s) {
      Target* rt = EnsureTarget(s.rt, false);
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
@@ -594,7 +625,15 @@ index 1c8b616..9e50957 100644
      if (rt != bound_rt_ || ds != bound_ds_) {
          ID3D11RenderTargetView* rtv = rt ? rt->rtv.Get() : nullptr;
          ctx_->OMSetRenderTargets(rt ? 1 : 0, rt ? &rtv : nullptr, ds ? ds->dsv.Get() : nullptr);
-@@ -1027,13 +1134,14 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
+@@ -1016,6 +1130,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
+                                                           DrawTextures& stages) {
+     TexInfo& info = stages.info[stage];
+     if (&t == draw_ds_) return nullptr;
++    t.used = presents_;
+     bool feedback = &t == draw_rt_;
+     stages.rt[stage] = true;
+     info.flags |= kTexTarget;
+@@ -1027,13 +1142,14 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
      info.kind = kTex2D;
      // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
      Target* rt = FindTarget(s.rt, false);
@@ -610,7 +649,7 @@ index 1c8b616..9e50957 100644
      if (t.depth) info.shadow = ShadowDepthKind(d.format);
      return t.srv.Get();
  }
-@@ -1436,14 +1544,15 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
+@@ -1436,14 +1552,15 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
      float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
      D3D11_VIEWPORT vp{0, 0, W, H, 0, 1};
      ctx_->RSSetViewports(1, &vp);
@@ -628,7 +667,7 @@ index 1c8b616..9e50957 100644
          g_perf.overflow++;
          D3D11_BUFFER_DESC bd{size, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, 0, 0, 0};
          D3D11_SUBRESOURCE_DATA init{p, 0, 0};
-@@ -1470,6 +1579,13 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+@@ -1470,6 +1587,13 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
      ID3D11Buffer* raw[16];
      UINT strides[16];
      UINT offsets[16];
@@ -642,7 +681,7 @@ index 1c8b616..9e50957 100644
      for (uint32_t i = 0; i < a.buffer_count; i++) {
          const VertexBuffer& b = a.buffers[i];
          offsets[i] = Stream(b.src, b.bytes, 16, bufs[i]);
-@@ -1483,12 +1599,65 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+@@ -1483,12 +1607,65 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
          return;
      }
      ComPtr<ID3D11Buffer> ib;
@@ -710,7 +749,7 @@ index 1c8b616..9e50957 100644
  void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
      if (SpriteOnStage3(s, prim)) {
          Draw(SpriteStageZero(s), prim, start, count, indices);
-@@ -1548,11 +1717,59 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1548,11 +1725,59 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      }
      SetTextureViewsAndSamplers(s, a, stages);
      SetViewportScissor(s, size.w);
@@ -770,7 +809,7 @@ index 1c8b616..9e50957 100644
  }
  
  void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
-@@ -1593,7 +1810,7 @@ void D3D11Backend::EndCountedDraw(uint32_t query) {
+@@ -1593,7 +1818,7 @@ void D3D11Backend::EndCountedDraw(uint32_t query) {
  float D3D11Backend::SamplesPerPixel() const {
      const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
      if (!t || !t->gw || !t->gh) return 1;
@@ -779,7 +818,7 @@ index 1c8b616..9e50957 100644
  }
  
  // reports whose queries the GPU has finished, in order, written as the console's GPU writes them: time, count, then 0
-@@ -1670,6 +1887,7 @@ void D3D11Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
+@@ -1670,6 +1895,7 @@ void D3D11Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
      } else {
          ctx_->ClearRenderTargetView(t.rtv.Get(), col);
      }
@@ -787,7 +826,7 @@ index 1c8b616..9e50957 100644
      t.drawn = true;
  }
  
-@@ -1721,12 +1939,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
+@@ -1721,12 +1947,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
  }
  
  // one Blit per rect: for formats or scales that differ
@@ -804,7 +843,7 @@ index 1c8b616..9e50957 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1735,7 +1954,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1735,7 +1962,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
          if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
          if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
@@ -813,7 +852,7 @@ index 1c8b616..9e50957 100644
                            0, 1};
          LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
          LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
-@@ -1747,13 +1966,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1747,13 +1974,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
          Blit(src_t.srv.Get(), uv, {.alpha = true, .taps = taps, .mul = 1 / dst_t.range, .rtv = dst_t.fmt});
      }
@@ -829,7 +868,7 @@ index 1c8b616..9e50957 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1762,15 +1982,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
+@@ -1762,15 +1990,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
          uint32_t dy = 0;
          if (listed) {
              GuestRect r = ReadGuestRect(l.src_rects, i);
@@ -848,7 +887,7 @@ index 1c8b616..9e50957 100644
                  dy = ScaleUnsigned(p.y, dst_scale);
              }
          }
-@@ -1804,8 +2024,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+@@ -1804,8 +2032,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
      Target* dst_t = EnsureTarget(dst, false);
      if (!dst_t || src_t == dst_t) return;
      CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points, .kx = src_kx, .ky = src_ky};
@@ -860,7 +899,7 @@ index 1c8b616..9e50957 100644
          CopyByDraw(*src_t, *dst_t, l);
          return;
      }
-@@ -1910,6 +2131,7 @@ void D3D11Backend::RenderUi() {
+@@ -1910,6 +2139,7 @@ void D3D11Backend::RenderUi() {
  }
  
  void D3D11Backend::DrawFrame(Target* t) {
@@ -868,7 +907,41 @@ index 1c8b616..9e50957 100644
      float black[4] = {0, 0, 0, 1};
      ctx_->ClearRenderTargetView(bb_rtv_.Get(), black);
      if (hdr_out_ && EnsureOutTargets()) {
-@@ -2019,6 +2241,8 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -1978,7 +2208,33 @@ void D3D11Backend::DrawHdr10Frame(Target* t) {
+     ctx_->PSSetShaderResources(0, 2, none);
+ }
+ 
++// a target long idle whose memory the title has since given other data: a level's own, made again at other addresses
++// in the next level. One whose memory is as it was may still be read, and stays
++void D3D11Backend::ReleaseOldTargets() {
++    constexpr uint64_t kSweepEvery = 600, kIdleFrames = 1200;
++    if (presents_ % kSweepEvery != 0) return;
++    for (auto it = targets_.begin(); it != targets_.end();) {
++        Target& t = it->second;
++        if (t.used + kIdleFrames >= presents_ || &t == bound_rt_ || &t == bound_ds_ || &t == draw_rt_ ||
++            &t == draw_ds_ || MemSig(t.data, t.bytes) == t.sig) {
++            ++it;
++            continue;
++        }
++        it = targets_.erase(it);
++        write_latch_ = {};
++    }
++}
++
+ void D3D11Backend::ReleaseOldTextures() {
++    static const bool perf = diag::Perf();
++    if (perf && presents_ % 2400 == 0) {
++        size_t bytes = 0;
++        for (auto& [key, t] : textures_) bytes += TotalSize(t.d);
++        LOGI("perf: held %zu textures %zu MB, %zu targets, %zu programs, %zu passes, %zu states, %zu read-backs, "
++             "%zu reports", textures_.size(), bytes >> 20, targets_.size(), programs_.size(), passes_.size(),
++             states_.size(), late_.size(), reports_.size());
++    }
++    ReleaseOldTargets();
+     constexpr uint64_t kSweepEvery = 60;    // presents between sweeps
+     constexpr size_t kTexturesKept = 2048;  // no sweep below this many
+     constexpr uint64_t kIdleFrames = 600;
+@@ -2019,6 +2275,8 @@ void D3D11Backend::Present(const Surface& front) {
      DrawFrame(t);
      bool vsync = app::Get().vsync;
      auto perf_swap = PerfClock::now();
@@ -877,7 +950,7 @@ index 1c8b616..9e50957 100644
      swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
      g_perf.swap += PerfMs(perf_swap);
      // a flip model present unbinds the back buffer
-@@ -2037,15 +2261,21 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2037,15 +2295,21 @@ void D3D11Backend::Present(const Surface& front) {
  void D3D11Backend::ApplySettings() {
      if (texturedumper::Update()) pack_textures_.clear();
      float want = app::RenderScale(guest_h_);
@@ -900,7 +973,7 @@ index 1c8b616..9e50957 100644
      CopySource out{t.res.Get(), nullptr};
      if (t.w != t.gw || t.h != t.gh || t.fmt != kBgra) {
          out.down = Shrink(t.srv.Get(), t.gw, t.gh, o);
-@@ -2214,6 +2444,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
+@@ -2214,6 +2478,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
  }
  
  void D3D11Backend::CapSave(Target& t, const char* name) {
