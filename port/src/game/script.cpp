@@ -1,5 +1,7 @@
 #include "game/script.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 
 #include <vector>
@@ -73,6 +75,11 @@ void UpdateHooks() {
         h.node = type ? OwnFunction(type, h.function) : 0;
         if (h.node) filter |= Bit(h.node);
     }
+    if (filter != g_filter) {
+        size_t found = 0;
+        for (const Hooked& h : Hooks()) found += h.node != 0;
+        LOGI("uc: %zu of %zu script hooks in place", found, Hooks().size());
+    }
     g_filter = filter;
 }
 
@@ -115,6 +122,38 @@ uint32_t Invoke(X86Context& ctx, uint32_t object, const char* function, std::ini
     ctx.eax = saved.eax, ctx.ecx = saved.ecx, ctx.edx = saved.edx, ctx.ebx = saved.ebx, ctx.esi = saved.esi;
     ctx.edi = saved.edi, ctx.ebp = saved.ebp, ctx.esp = saved.esp;
     return result;
+}
+
+template <class F>
+static void Delegates(uint32_t object, F&& each) {
+    for (uint32_t t = Class(object); t; t = Super(t))
+        for (uint32_t p = R32(t + kChildren); p; p = R32(p + kNext))
+            if (!std::strcmp(Name(Class(p)), "DelegateProperty")) each(R32(p + kOffset));
+}
+
+void Repoint(uint32_t object, uint32_t from, uint32_t to) {
+    Delegates(object, [&](uint32_t offset) {
+        if (R32(object + offset) == from) W32(object + offset, to);
+    });
+}
+
+// StaticConstructObject(class in ecx, errors in eax; outer, name, flags, template, ..), then the class's constructor
+uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t errors) {
+    constexpr uint32_t kConstruct = 0x5BC30, kClassConstructor = 0xB0, kTransientPackage = 0x42F96C;
+    if (!like) return 0;
+    uint32_t type = Class(like), eax = ctx.eax, ecx = ctx.ecx, edi = ctx.edi, esi = ctx.esi;
+    ctx.ecx = ctx.edi = type;
+    ctx.eax = ctx.esi = errors;
+    uint32_t object = CallGuest(ctx, kConstruct, {R32(kTransientPackage), 0, 0, like, 0, 0});
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edi = edi, ctx.esi = esi;
+    if (!object) return 0;
+    CallGuest(ctx, R32(type + kClassConstructor), {object});
+    // the engine has made every delegate call the copy itself
+    Delegates(object, [&](uint32_t offset) {
+        uint32_t target = R32(like + offset);
+        W32(object + offset, target == like ? object : target);
+    });
+    return object;
 }
 
 }  // namespace uc::ue

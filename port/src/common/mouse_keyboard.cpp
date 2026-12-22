@@ -331,6 +331,19 @@ void ResetBindings() {
     app::Save();
 }
 
+void Restore(size_t action) {
+    if (action >= kCount) return;
+    std::lock_guard lock(g_lock);
+    g_binds[action] = Parse(kActions[action].action.defaults);
+    Opt().keys.erase(kActions[action].action.id);
+    for (size_t i = 0; i < kCount; i++) {
+        if (i == action) continue;
+        size_t had = g_binds[i].size();
+        for (int vk : g_binds[action]) std::erase(g_binds[i], vk);
+        if (g_binds[i].size() != had) Opt().keys[kActions[i].action.id] = Join(g_binds[i]);
+    }
+}
+
 void LoadBindings() {
     std::lock_guard lock(g_lock);
     for (size_t i = 0; i < kCount; i++) {

@@ -1,11 +1,19 @@
 """Drives a running game step by step. live.py start [--secs 600] [--env K=V;..] [--url map?opts | --menu] [--env ..]
-live.py do "START wait2 A wait1 DOWN shot STICK/0/32000/0/0:2 shot" (names, hex, wait<s>, shot[label]) -> port/out/live/sheet.png of the shots; live.py stop"""
+live.py do "START wait2 A wait1 DOWN shot STICK/0/32000/0/0:2 shot" (names, hex, KEY/W:1 = the keyboard, wait<s>, shot[label]) -> port/out/live/sheet.png of the shots; live.py stop"""
 import sys,os,time,subprocess,json,re
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from paths import B,R,X
 import drive_match as D
 from PIL import Image,ImageDraw
 L=B+"live/"; K=dict(UP="1",DOWN="2",LEFT="4",RIGHT="8",START="10",BACK="20",L3="40",R3="80",A="100",B="200",X="400",Y="800",BLACK="1000",WHITE="2000",LT="4000",RT="8000",STICK="0")
 def busy(): return "game.exe" in subprocess.run(["tasklist"],capture_output=True,text=True).stdout.lower()
+VK=dict(SPACE=32,ENTER=13,ESCAPE=27,TAB=9,SHIFT=16,UP=38,DOWN=40,LEFT=37,RIGHT=39)
+def key(name,hold):  # a real key press, only ever sent while the game's own window is in front
+    u=D.u32; h=D.find_window(pid); vk=VK.get(name) or ord(name)
+    front=lambda: u.GetForegroundWindow()==h
+    if not front(): u.keybd_event(0x87,0,0,0); u.keybd_event(0x87,0,2,0); u.SetForegroundWindow(h); time.sleep(.5)
+    if not front(): print("game not in front:",name,"not sent"); return
+    scan=u.MapVirtualKeyW(vk,0); ext=1 if 37<=vk<=40 else 0
+    u.keybd_event(vk,scan,ext,0); time.sleep(hold); u.keybd_event(vk,scan,ext|2,0); time.sleep(.25)
 def grab(h):  # the whole window, whatever its shape
     r=D.W.RECT(); D.u32.GetClientRect(h,D.ctypes.byref(r)); return D.grab_window(h,r.right/max(r.bottom,1)) if r.right>0 else None
 c=sys.argv[1]
@@ -32,6 +40,7 @@ for t in sys.argv[2].split():
         h=D.find_window(pid); im=grab(h) if h else None
         if im is not None: shots.append((t[4:] or str(len(shots)),im.convert("RGB")))
         continue
+    if t.startswith("KEY/"): n,_,hold=t[4:].partition(":"); key(n,float(hold or .12)); continue
     b,_,hold=t.partition(":"); n,_,st=b.partition("/"); v=0
     for q in n.split("+"): v|=int(K.get(q,q),16)
     pad("%x %s"%(v,st.replace("/"," "))); time.sleep(float(hold or .15)); pad("0"); time.sleep(.25)

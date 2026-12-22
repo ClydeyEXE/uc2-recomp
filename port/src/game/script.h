@@ -43,7 +43,9 @@ struct Param {
 uint32_t Invoke(X86Context& ctx, uint32_t object, const char* function, std::initializer_list<Param> params = {},
                 uint32_t type = 0);
 
-// a new object of the class of like, starting as a copy of it
-uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t outer);
+// a new object of the class of like, starting as a copy of it; errors: an output device, a script frame is one
+uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t errors);
+// the delegates of object that call from call to instead
+void Repoint(uint32_t object, uint32_t from, uint32_t to);
 
 }  // namespace uc::ue

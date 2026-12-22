@@ -23,6 +23,7 @@ const Action* Actions(size_t* count);
 std::string Binding(size_t action);
 void Bind(size_t action, int vk);  // the key replaces the action's; 0 clears it; a key held by another action leaves it
 void ResetBindings();
+void Restore(size_t action);  // its default keys, taken from the actions that have them
 void LoadBindings();               // after the settings load
 int PressedKey();                  // a bindable key or button held now, 0 for none; the game sees none while asked
 

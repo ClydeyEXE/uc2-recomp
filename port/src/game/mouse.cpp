@@ -3,6 +3,7 @@
 #include <bit>
 
 #include "common/mouse_keyboard.h"
+#include "game/recomp_menu.h"
 #include "game/script.h"
 using namespace kernel;
 
@@ -19,6 +20,7 @@ float g_seconds;  // the title's thread only
 void MouseAxes(X86Context& ctx, uint8_t*) {
     uc::ue::SetLocalPlayer(R32(ctx.esi + kViewportActor));
     uc::ue::UpdateHooks();
+    uc::MenuTick(ctx);
     g_seconds = std::bit_cast<float>(ctx.ebx);
 }
 
