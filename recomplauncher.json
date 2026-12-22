@@ -49,9 +49,9 @@
     ]
   },
   "saves": [
-    "{data}/UDATA/4d570021",
-    "{data}/TDATA/4d570021",
-    "{data}/ucc2_video.ini"
+    "{data}/hdd/E/UDATA/4d570021",
+    "{data}/hdd/E/TDATA/4d570021",
+    "{data}/settings.toml"
   ],
   "folders": {
     "logs": [
@@ -75,285 +75,452 @@
   "config": [
     {
       "id": "main",
-      "format": "ini",
-      "file": [{ "path": "{data}/ucc2_video.ini" }],
-      "new": {
-        "video/height": "480",
-        "video/widescreen": "0",
-        "video/wide_view": "0",
-        "video/fps_limit": "0",
-        "video/vsync": "0",
-        "video/sharp": "0",
-        "video/anisotropy": "1",
-        "video/fps_counter": "0",
-        "game/skip_boot_waits": "0"
-      }
+      "format": "toml",
+      "file": [
+        {
+          "path": "{data}/settings.toml"
+        }
+      ]
     }
   ],
   "settings": [
     {
-      "id": "resolution",
-      "label": "Resolution",
-      "group": "Video",
-      "help": "The height the game draws at. 480 is the Xbox's own.",
+      "id": "display_mode",
+      "label": "Display Mode",
+      "group": "Display",
+      "help": "How the game takes the screen. F11 switches in the game.",
       "choices": [
         {
-          "label": "480 (Xbox)",
+          "label": "Fullscreen",
           "set": {
-            "video/height": "480"
+            "display_mode": "'fullscreen'"
           }
         },
         {
-          "label": "720p",
+          "label": "Borderless",
           "set": {
-            "video/height": "720"
+            "display_mode": "'borderless'"
           }
         },
         {
-          "label": "960 (2x)",
+          "label": "Windowed",
           "set": {
-            "video/height": "960"
-          }
-        },
-        {
-          "label": "1080p",
-          "set": {
-            "video/height": "1080"
-          }
-        },
-        {
-          "label": "1440p",
-          "set": {
-            "video/height": "1440"
-          }
-        },
-        {
-          "label": "1920 (4x)",
-          "set": {
-            "video/height": "1920"
-          }
-        },
-        {
-          "label": "4K",
-          "set": {
-            "video/height": "2160"
+            "display_mode": "'windowed'"
           }
         }
       ],
       "defaults": {
-        "video/height": "480"
+        "display_mode": "'borderless'"
       }
     },
     {
-      "id": "aspect",
-      "label": "Aspect",
-      "group": "Video",
-      "help": "16:9 widescreen shows more to the sides; stretched widens the 4:3 picture.",
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "The size of the picture. Desktop follows the monitor.",
       "choices": [
+        {
+          "label": "Desktop",
+          "set": {
+            "width": "0",
+            "height": "0"
+          }
+        },
+        {
+          "label": "1280 x 720",
+          "set": {
+            "width": "1280",
+            "height": "720"
+          }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": {
+            "width": "1920",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "2560 x 1080",
+          "set": {
+            "width": "2560",
+            "height": "1080"
+          }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": {
+            "width": "2560",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3440 x 1440",
+          "set": {
+            "width": "3440",
+            "height": "1440"
+          }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": {
+            "width": "3840",
+            "height": "2160"
+          }
+        }
+      ],
+      "defaults": {
+        "width": "0",
+        "height": "0"
+      }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect Ratio",
+      "group": "Display",
+      "help": "Auto follows the shape of the screen. Wider shows more to the sides.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "aspect_ratio": "0"
+          }
+        },
         {
           "label": "4:3",
           "set": {
-            "video/widescreen": "0"
+            "aspect_ratio": "1"
           }
         },
         {
-          "label": "16:9 stretched",
+          "label": "16:9",
           "set": {
-            "video/widescreen": "1",
-            "video/wide_view": "0"
+            "aspect_ratio": "2"
           }
         },
         {
-          "label": "16:9 widescreen",
+          "label": "21:9",
           "set": {
-            "video/widescreen": "1",
-            "video/wide_view": "1"
+            "aspect_ratio": "3"
           }
         }
       ],
       "defaults": {
-        "video/widescreen": "0",
-        "video/wide_view": "0"
-      }
-    },
-    {
-      "id": "fps_limit",
-      "label": "Frame Limit",
-      "group": "Video",
-      "help": "Caps the frame rate. The in-game panel (F1) also offers one just under your display's refresh rate.",
-      "choices": [
-        {
-          "label": "Off",
-          "set": {
-            "video/fps_limit": "0"
-          }
-        },
-        {
-          "label": "30 fps",
-          "set": {
-            "video/fps_limit": "30"
-          }
-        },
-        {
-          "label": "60 fps",
-          "set": {
-            "video/fps_limit": "60"
-          }
-        },
-        {
-          "label": "120 fps",
-          "set": {
-            "video/fps_limit": "120"
-          }
-        },
-        {
-          "label": "144 fps",
-          "set": {
-            "video/fps_limit": "144"
-          }
-        },
-        {
-          "label": "240 fps",
-          "set": {
-            "video/fps_limit": "240"
-          }
-        }
-      ],
-      "defaults": {
-        "video/fps_limit": "0"
+        "aspect_ratio": "0"
       }
     },
     {
       "id": "vsync",
-      "label": "Vsync",
-      "help": "Waits for the display before each frame: no tearing, a little more delay.",
-      "group": "Video",
+      "label": "Vertical Sync",
+      "group": "Display",
+      "help": "Off for G-Sync, FreeSync and the lowest delay.",
       "choices": [
         {
           "label": "Off",
           "set": {
-            "video/vsync": "0"
+            "vsync": "false"
           }
         },
         {
           "label": "On",
           "set": {
-            "video/vsync": "1"
+            "vsync": "true"
           }
         }
       ],
       "defaults": {
-        "video/vsync": "0"
+        "vsync": "false"
       }
     },
     {
-      "id": "sharp",
-      "label": "Scaling",
-      "help": "How the picture is scaled to the window.",
-      "group": "Video",
-      "choices": [
-        {
-          "label": "Smooth",
-          "set": {
-            "video/sharp": "0"
-          }
-        },
-        {
-          "label": "Sharp",
-          "set": {
-            "video/sharp": "1"
-          }
-        }
-      ],
-      "defaults": {
-        "video/sharp": "0"
-      }
-    },
-    {
-      "id": "anisotropy",
-      "label": "Anisotropic Filtering",
-      "group": "Video",
-      "help": "Sharper textures at a slant. Off keeps the game's own filtering.",
+      "id": "fps_cap",
+      "label": "Frame Limit",
+      "group": "Display",
+      "help": "Match Monitor keeps to its refresh rate.",
       "choices": [
         {
           "label": "Off",
           "set": {
-            "video/anisotropy": "1"
+            "fps_cap": "0"
           }
         },
         {
-          "label": "2x",
+          "label": "60",
           "set": {
-            "video/anisotropy": "2"
+            "fps_cap": "60"
           }
         },
         {
-          "label": "4x",
+          "label": "120",
           "set": {
-            "video/anisotropy": "4"
+            "fps_cap": "120"
           }
         },
         {
-          "label": "8x",
+          "label": "144",
           "set": {
-            "video/anisotropy": "8"
+            "fps_cap": "144"
           }
         },
         {
-          "label": "16x",
+          "label": "165",
           "set": {
-            "video/anisotropy": "16"
+            "fps_cap": "165"
+          }
+        },
+        {
+          "label": "240",
+          "set": {
+            "fps_cap": "240"
+          }
+        },
+        {
+          "label": "Match Monitor",
+          "set": {
+            "fps_cap": "1"
           }
         }
       ],
       "defaults": {
-        "video/anisotropy": "1"
+        "fps_cap": "1"
       }
     },
     {
       "id": "fps_counter",
       "label": "FPS Counter",
+      "group": "Display",
       "help": "Shows the frame rate in a corner.",
-      "group": "Video",
       "choices": [
         {
           "label": "Off",
           "set": {
-            "video/fps_counter": "0"
+            "fps_counter": "false"
           }
         },
         {
           "label": "On",
           "set": {
-            "video/fps_counter": "1"
+            "fps_counter": "true"
           }
         }
       ],
       "defaults": {
-        "video/fps_counter": "0"
+        "fps_counter": "false"
       }
     },
     {
-      "id": "skip_boot_waits",
-      "label": "Boot Waits",
-      "help": "Skips the fixed pauses on the first screens, about 9 seconds.",
-      "group": "Game",
+      "id": "render_percent",
+      "label": "Render Resolution",
+      "group": "Graphics",
+      "help": "Lower is faster, higher is sharper.",
       "choices": [
         {
-          "label": "Keep",
+          "label": "50%",
           "set": {
-            "game/skip_boot_waits": "0"
+            "render_percent": "50"
           }
         },
         {
-          "label": "Skip",
+          "label": "75%",
           "set": {
-            "game/skip_boot_waits": "1"
+            "render_percent": "75"
+          }
+        },
+        {
+          "label": "100%",
+          "set": {
+            "render_percent": "100"
+          }
+        },
+        {
+          "label": "125%",
+          "set": {
+            "render_percent": "125"
+          }
+        },
+        {
+          "label": "150%",
+          "set": {
+            "render_percent": "150"
+          }
+        },
+        {
+          "label": "200%",
+          "set": {
+            "render_percent": "200"
           }
         }
       ],
       "defaults": {
-        "game/skip_boot_waits": "0"
+        "render_percent": "100"
+      }
+    },
+    {
+      "id": "brightness",
+      "label": "Brightness",
+      "group": "Graphics",
+      "help": "100 is the game's own. The game's Recomp Settings show a picture to set it by.",
+      "slider": {
+        "key": "brightness",
+        "min": 50,
+        "max": 150,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "brightness": "100"
+      }
+    },
+    {
+      "id": "field_of_view",
+      "label": "Field of View",
+      "group": "Graphics",
+      "help": "How much of the arena is in view.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "field_of_view": "0"
+          }
+        },
+        {
+          "label": "95",
+          "set": {
+            "field_of_view": "95"
+          }
+        },
+        {
+          "label": "100",
+          "set": {
+            "field_of_view": "100"
+          }
+        },
+        {
+          "label": "105",
+          "set": {
+            "field_of_view": "105"
+          }
+        },
+        {
+          "label": "110",
+          "set": {
+            "field_of_view": "110"
+          }
+        },
+        {
+          "label": "115",
+          "set": {
+            "field_of_view": "115"
+          }
+        },
+        {
+          "label": "120",
+          "set": {
+            "field_of_view": "120"
+          }
+        }
+      ],
+      "defaults": {
+        "field_of_view": "0"
+      }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-Aliasing",
+      "group": "Graphics",
+      "help": "Smooths jagged edges.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "anti_aliasing": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anti_aliasing": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anti_aliasing": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anti_aliasing": "8"
+          }
+        }
+      ],
+      "defaults": {
+        "anti_aliasing": "0"
+      }
+    },
+    {
+      "id": "anisotropic_filtering",
+      "label": "Texture Filtering",
+      "group": "Graphics",
+      "help": "Keeps floors and walls sharp into the distance.",
+      "choices": [
+        {
+          "label": "Original",
+          "set": {
+            "anisotropic_filtering": "0"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "anisotropic_filtering": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "anisotropic_filtering": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "anisotropic_filtering": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "anisotropic_filtering": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "anisotropic_filtering": "0"
+      }
+    },
+    {
+      "id": "skip_intros",
+      "label": "Skip Intros",
+      "group": "Game",
+      "help": "Starts at the title screen.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "skip_intros": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "skip_intros": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "skip_intros": "false"
       }
     }
   ]

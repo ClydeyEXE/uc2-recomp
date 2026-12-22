@@ -18,7 +18,7 @@ def proto(out,bots,secs,renderer,refs,extra={}):
     env=dict(os.environ,UC_FRAMES=out+"/frames.bin",UC_PAD=out+"/pad.txt",UC_CMDLINE=D.bench_url("CTF-Aqueduct",bots),UC_SPAWN="1",**extra)
     pad=lambda v:open(out+"/pad.txt","w").write(v)
     pad("0"); rec={"side":"p","bots":bots,"status":"ok"}
-    t0=time.time(); p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(out+"/out.txt","w"),stderr=subprocess.STDOUT)
+    t0=time.time(); p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(out+"/out.txt","w"),stderr=subprocess.STDOUT)
     def grab():
         h=D.find_window(p.pid); im=D.grab_window(h) if h else None
         return im.resize((640,480)) if im is not None else None,im

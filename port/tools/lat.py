@@ -10,7 +10,7 @@ def probe(pid,out):
 def proto(out):
     os.makedirs(out); s=open(X+"settings.toml").read(); s=re.sub(r"renderer = \S+","renderer = '%s'"%a.renderer,s); s=re.sub(r"fps_cap = \d+","fps_cap = %d"%a.cap,s); open(X+"settings.toml","w").write(s)
     env=dict(os.environ,UC_FRAMES=out+"/frames.bin",UC_PAD=out+"/pad.txt",UC_CMDLINE=D.bench_url("CTF-Aqueduct",a.bots),UC_SPAWN="1"); pad=lambda v:open(out+"/pad.txt","w").write(v); pad("0")
-    t0=time.time(); p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(out+"/out.txt","w"),stderr=subprocess.STDOUT)
+    t0=time.time(); p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(out+"/out.txt","w"),stderr=subprocess.STDOUT)
     try:
         while time.time()-t0<100:
             h=D.find_window(p.pid); im=D.grab_window(h) if h else None

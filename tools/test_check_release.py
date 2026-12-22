@@ -78,6 +78,14 @@ class CheckRelease(unittest.TestCase):
         self.assertEqual(pe_imports(tiny_pe(["KERNEL32.dll", "d3d11.dll"])), ["KERNEL32.dll", "d3d11.dll"])
 
 
+    def test_code_dll_passes_unless_it_holds_the_xbe(self):
+        xbe = os.urandom(65536)
+        self.put(self.assets, "default.xbe", xbe)
+        self.put(self.stage, "ucc2_recomp.dll", b"MZ code")
+        self.assertEqual(self.names(), [])
+        self.put(self.stage, "ucc2_recomp.dll", b"MZ" + xbe[32768:40000])
+        self.assertEqual(self.names(), ["ucc2_recomp.dll"])
+
     # recomplauncher.json, starting from the repo's own.
     def test_repo_manifest_passes(self):
         self.assertEqual(self.why(), [])

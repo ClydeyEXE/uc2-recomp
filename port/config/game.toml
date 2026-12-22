@@ -8,7 +8,7 @@ xdk = 5849
 out = "generated/game"
 partitions = 64
 code_sections = [".text", "XMV", "D3DX", "DSOUND", "XNET", "XONLINE", "WMADEC", "XACTENG", "XGRPH", "D3D", "XPP"]
-library = "Game.dll"  # <exe>.dll, which the executable delay loads
+library = "ucc2_recomp.dll"  # <exe>.dll, which the executable delay loads
 
 # extra entry points
 [functions]

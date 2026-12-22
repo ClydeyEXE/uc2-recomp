@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The first line of `play_log.txt`, or the bottom line of the F1 settings menu.
+      description: Shown on Options > Recomp Settings with GAME selected, and near the top of the log.
       placeholder: v0.1.0
     validations:
       required: true
@@ -44,8 +44,8 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: End of play_log.txt
-      description: The last 50 lines or so of `play_log.txt`, in the folder you unzipped to.
+      label: End of the log
+      description: The last 50 lines or so of the newest `game_*.log` in `%LOCALAPPDATA%\uc2-recomp\logs`.
       render: text
     validations:
       required: true

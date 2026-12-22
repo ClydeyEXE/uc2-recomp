@@ -17,8 +17,8 @@ if not a.quiet: env["UC_LOG"]="1"
 for p in a.env.split(";"):
     if "=" in p: k,v=p.split("=",1); env[k]=v
 before=set(glob.glob(X+"**/*.log",recursive=True)+glob.glob(X+"**/*.txt",recursive=True))
-if not glob.glob(X+"Game_built.txt"): print("no stamp")
-t0=time.time(); p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(run+"out.txt","w"),stderr=subprocess.STDOUT)
+if not glob.glob(X+"ucc2_recomp_built.txt"): print("no stamp")
+t0=time.time(); p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(run+"out.txt","w"),stderr=subprocess.STDOUT)
 ev=[]; f3=[float(x) for x in a.f3.split(',') if x]; bu=[float(x) for x in a.burst.split(',') if x]; nb=0
 for s in filter(None,a.press.split(",")):
     f=s.split(":"); t=float(f[0]); ev+=[(t,f[1]),(t+(float(f[2]) if len(f)>2 else .2),"0")]

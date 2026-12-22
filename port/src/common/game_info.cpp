@@ -8,11 +8,13 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/launch.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/prompts.h"
 #include "core/input.h"
 #include "game/movies.h"
+#include "version.h"
 
 // UC_PAD: a file with the buttons in hex (the pad's own bits, face buttons A B X Y from 0x100), then optionally the
 // sticks' lx ly rx ry; UC_PAD2 one for a second player
@@ -68,12 +70,9 @@ Options& Opt() {
 
 namespace {
 
-bool g_read = false;  // there was a settings file
-
 void Load(const void* table) {
     const toml::table& t = *static_cast<const toml::table*>(table);
     Options& o = Opt();
-    g_read = true;
     o.monitor = t["monitor"].value_or(o.monitor);
     o.mouse_sensitivity = float(std::clamp(t["mouse_sensitivity"].value_or(double(o.mouse_sensitivity)), 0.1, 10.0));
     if (const toml::table* keys = t["keys"].as_table())
@@ -96,7 +95,11 @@ void Init() {
     app::Settings& s = app::Get();
     s.hdr_output = false;
     keys::LoadBindings();
-    if (g_read) return;
+}
+
+// what a settings file without them means, one RecompLauncher made included
+void Defaults() {
+    app::Settings& s = app::Get();
     s.renderer = app::Renderer::D3D11;
     s.fps_cap = app::kFpsCapRefresh;
     s.vsync = false;
@@ -137,7 +140,7 @@ const app::GameInfo app::kGame = {
     .settings = "settings.toml",
     .splash = L"splash",
     .missing = L"Put the game in the assets folder.",
-    .images = {{"default.xbe", "Game"}},
+    .images = {{"default.xbe", "ucc2_recomp"}},
     .options = {{"aspect_ratio", nullptr, &uc::Opt().aspect},
                 {"field_of_view", nullptr, &uc::Opt().fov},
                 {"anti_aliasing", nullptr, &uc::Opt().msaa},
@@ -166,4 +169,12 @@ const app::GameInfo app::kGame = {
     .picture_claim = uc::prompts::Claim,
     .picture_epoch = uc::prompts::Epoch,
     .picture = uc::prompts::Picture,
+    .version = UCC2_VERSION,
+    .data_dir = uc::DataDir,
+    .find_game = uc::FindGame,
+    .early = [] {
+        uc::Defaults();
+        uc::ImportSettings();
+        uc::ImportSaves();
+    },
 };

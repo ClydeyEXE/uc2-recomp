@@ -238,12 +238,13 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 ## Making a release
 CI cannot build the game, so release zips are made on a machine that has built it:
 1. Write `docs/release-notes/<version>.md`, commit, tag the commit (`git tag v1.2.0`) and push both.
-2. Build at the tag (`tools/build.cmd`), so the exe reports that version.
+2. Build at the tag (`bash port/build.sh`), so the exe reports that version.
 3. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
-   `.sha256`. It holds the exe, README, LICENSE, `NOTICES.txt`, the toolkit's licences, and `recomplauncher.json`
+   `.sha256`. It holds the exe, its code DLL, README, LICENSE, `NOTICES.txt`, the licences, and `recomplauncher.json`
    (RecompLauncher's manifest, #45; the release refuses to go without it, and `check_release.py` checks it).
    `-Schema <file>` also validates it against a downloaded copy of the launcher's schema
    (https://recomplauncher.com/schema/recomplauncher.json; needs `python -m pip install jsonschema`). Before zipping, `tools/check_release.py` refuses any file holding a certificate key from your
-   `assets/default.xbe`, any copy of a file from `assets/`, and any binary but the exe; it needs `assets/` as setup
+   `assets/default.xbe`, any copy of a file from `assets/`, a program holding a stretch of the XBE, and any other binary; it needs `assets/` as setup
    left it.
-4. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.
+4. Unzip it outside the repo and run `python port/tools/first_run.py <folder> <.iso>`, then play a match from it.
+5. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.

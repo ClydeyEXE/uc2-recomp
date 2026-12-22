@@ -261,11 +261,13 @@ const char* Title(Page page) {
 std::vector<Row> Rows(Page page) {
     std::lock_guard lock(app::UiLock());
     switch (page) {
-        case Page::Hub:
+        case Page::Hub: {
+            static const std::string version = "HOW THE GAME STARTS. VERSION " + Upper(app::kGame.version);
             return {{.name = "DISPLAY", .hint = "MONITOR, RESOLUTION AND FRAME RATE", .opens = Page::Display},
                     {.name = "GRAPHICS", .hint = "PICTURE QUALITY AND FIELD OF VIEW", .opens = Page::Graphics},
                     {.name = "CONTROLS", .hint = "MOUSE, KEYS AND VIBRATION", .opens = Page::Controls},
-                    {.name = "GAME", .hint = "HOW THE GAME STARTS", .opens = Page::Game}};
+                    {.name = "GAME", .hint = version.c_str(), .opens = Page::Game}};
+        }
         case Page::Display: return DisplayRows();
         case Page::Graphics: return GraphicsRows();
         case Page::Controls: return ControlRows();

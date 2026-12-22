@@ -12,7 +12,7 @@ O=B+"runs/"+a.name+"/"; shutil.rmtree(O,ignore_errors=True); os.makedirs(O)
 if "game.exe" in subprocess.run(["tasklist"],capture_output=True,text=True).stdout.lower(): sys.exit("a game is running")
 w=lambda f,t: open(O+f,"w").write(t); w("pad.txt","0"); w("con.txt","")
 env=dict(os.environ,UC_PAD=O+"pad.txt",UC_FRAMES=O+"frames.bin",UC_CONSOLE=O+"con.txt",XBE_PERF="1",UC_LOG="1",UC_CMDLINE=D.bench_url("CTF-Aqueduct",0),UC_SPAWN="1")
-p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(O+"out.txt","w"),stderr=subprocess.STDOUT)
+p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(O+"out.txt","w"),stderr=subprocess.STDOUT)
 log=lambda: open(O+"out.txt",errors="replace").read()
 def mem():
     r=subprocess.run(["powershell","-NoProfile","-c","(Get-Process -Id %d).PrivateMemorySize64/1MB"%p.pid],capture_output=True,text=True).stdout.strip().replace(",","."); return float(r) if r else 0

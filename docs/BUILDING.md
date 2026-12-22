@@ -128,3 +128,19 @@ are required:
 - Game code: `.text`, VA 0x11000, 2.8 MB
 - XDK code in its own sections: XMV, D3DX, DSOUND, XNET, XONLINE, WMADEC, XACTENG, XGRPH, D3D, XPP
 - 156 kernel imports: 133 stdcall, 5 fastcall, 18 data exports
+
+## The new port (`port/`)
+`port/` builds the game on XboxXBE-Recomp. It is what `tools/release.ps1` packs; the rest of this page is about the port in `src/`.
+
+- `bash port/build.sh` builds `port/out/build/release/ucc2_recomp.exe` and `ucc2_recomp.dll`, the translated code. It
+  needs `port/assets` (the disc's files), `port/sdk` (XboxXBE-Recomp at 5584a25 with
+  `patches/xboxxbe-recomp-uc2.patch` applied) and a toolchain folder with LLVM and the SDK's libraries (`port/env.sh`).
+  `Setup.cmd` does not fetch these yet.
+- **Data folder** (`port/src/common/data_dir.cpp`), first match wins: `RECOMPLAUNCHER_DATA`; `data` beside the exe with
+  `portable.txt` there; beside the exe for a source build (`sdk_dir.txt` is there); `%LOCALAPPDATA%\uc2-recomp`. It holds
+  `settings.toml`, `shaders.cache`, `logs`, `CrashDumps`, `game_path.txt` and `hdd`, whose `E` has the saves. A start
+  with no saves in `hdd` copies `UDATA` and `TDATA` from where older versions kept them.
+- **The game** (`port/src/common/find_game.cpp`): `--game <folder or .iso>` (kept for later starts), the kept path, an
+  `assets` folder beside the exe or above it, then a file picker. `--check-game` checks only; exit codes and output are
+  as for the port in `src/`.
+- `python port/tools/first_run.py <unzipped release> <.iso>` tests all of that on a release.

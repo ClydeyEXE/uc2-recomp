@@ -26,7 +26,7 @@ if c=="start":
     for p in g("--env").split(";"):
         if "=" in p: k,v=p.split("=",1); env[k]=v
     open(L+"pad.txt","w").write("0"); open(L+"pointer.txt","w").write("-1 -1 0"); open(L+"clicks","w").write("0")
-    p=subprocess.Popen([X+"Game.exe"],cwd=X,env=env,stdout=open(L+"out.txt","w"),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=0x208)
+    p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(L+"out.txt","w"),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=0x208)
     # the watchdog ends it whatever happens
     subprocess.Popen([sys.executable,"-I","-c","import time,subprocess\nt=time.time()\nwhile time.time()-t<%s:\n time.sleep(2)\n if '%d' not in subprocess.run(['tasklist','/FI','PID eq %d'],capture_output=True,text=True).stdout: break\nelse: subprocess.run(['taskkill','/F','/PID','%d'])"%(g("--secs","600"),p.pid,p.pid,p.pid)],creationflags=0x208,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     open(L+"pid","w").write(str(p.pid)); print("pid",p.pid); sys.exit()

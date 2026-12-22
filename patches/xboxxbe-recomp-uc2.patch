@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 5295a3a..8e0d448 100644
+index 5295a3a..0a6a1b3 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -30,6 +30,7 @@ struct Settings {
@@ -10,7 +10,7 @@ index 5295a3a..8e0d448 100644
      bool hdr_output = true;          // HDR10 on a display with Windows HDR on
      uint32_t aniso = 0;              // 0 off
      Renderer renderer = DefaultRenderer();  // one that fails to start, or loses the GPU, gives way to the others
-@@ -52,6 +53,8 @@ struct Mode {
+@@ -52,12 +53,15 @@ struct Mode {
  Mode Desktop();
  Mode Output();
  float RenderScale(uint32_t guest_height);
@@ -19,7 +19,14 @@ index 5295a3a..8e0d448 100644
  // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
  bool Widescreen();
  // any thread: the shape the frame is shown at, GameInfo::frame_aspect, else the console's 16:9 or 4:3
-@@ -84,6 +87,17 @@ void FinishHandover();  // any thread but the window thread's: opens the game wi
+ float FrameAspect();
+ 
+ std::filesystem::path ExeDir();
++std::filesystem::path DataDir();  // what the game writes: GameInfo::data_dir, else the exe's folder
+ // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
+ // image (.iso), which it mounts as D:; false after telling the player what is missing
+ struct GameFiles {
+@@ -84,6 +88,17 @@ void FinishHandover();  // any thread but the window thread's: opens the game wi
  // held around ImGui: the window thread's messages and the renderer's frame
  std::recursive_mutex& UiLock();
  
@@ -37,7 +44,7 @@ index 5295a3a..8e0d448 100644
  // what the game repo defines once
  struct Option {  // a setting in the settings file, flag or value
      const char* key;
-@@ -115,10 +129,27 @@ struct GameInfo {
+@@ -115,10 +130,33 @@ struct GameInfo {
      std::vector<std::pair<const char*, const char*>> releases;
      float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
      bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
@@ -54,6 +61,12 @@ index 5295a3a..8e0d448 100644
 +    uint32_t (*picture_epoch)() = nullptr;
 +    // the picture and its version, which changes with it; null for the title's own texture
 +    const Picture* (*picture)(uint32_t id, uint32_t* version) = nullptr;
++    const char* version = "";  // for the log
++    std::filesystem::path (*data_dir)() = nullptr;  // from the first call on, any thread
++    // in place of FindGame's search: 0 with the game found and any disc image mounted, else the exit code, negative
++    // to end with 0
++    int (*find_game)(GameFiles& game) = nullptr;
++    void (*early)() = nullptr;  // after the log opens, before the settings load
  };
  extern const GameInfo kGame;
  
@@ -66,10 +79,28 @@ index 5295a3a..8e0d448 100644
  
  }  // namespace app
 diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
-index a9ad5ad..b13698d 100644
+index a9ad5ad..72e03da 100644
 --- a/runtime/app/game_code.cpp
 +++ b/runtime/app/game_code.cpp
-@@ -664,6 +664,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -129,7 +129,7 @@ fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll");
+ // beside the DLL, so deleting the compiler folder keeps it
+ fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L"_built.txt"); }
+ std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
+-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
++fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
+ 
+ // keeps the failed step for the message the player sees; false, to return
+ bool RecordFailure(const std::wstring& what) {
+@@ -160,6 +160,8 @@ bool StampFor(const Image& image, const std::vector<uint8_t>& xbe, std::string&
+ // the release it was built from
+ bool Current(const Target& target) {
+     std::error_code ec;
++    // a release that ships the DLL ships no compiler; its xbe was checked as the game was found
++    if (!fs::exists(CompilerDir(), ec) && fs::exists(CodeDll(*target.image), ec)) return true;
+     fs::file_time_type built = fs::last_write_time(CodeDll(*target.image), ec);
+     if (ec) return false;
+     std::ifstream f(StampFile(*target.image));
+@@ -664,6 +666,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  CloseWindowWith(hwnd, false);  // failed or stopped; ready stays up for the player's pick
                  return 0;
              }
@@ -81,7 +112,7 @@ index a9ad5ad..b13698d 100644
              FlashWindow(hwnd, TRUE);
              return 0;
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..74e8ab3 100644
+index cdd9cdb..b0be2f8 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -10,6 +10,8 @@
@@ -93,6 +124,15 @@ index cdd9cdb..74e8ab3 100644
  #include <chrono>
  #include <csignal>
  #include <cwchar>
+@@ -49,7 +51,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
+         }
+         kernel::LogGuestStack(*t->ctx, 256);
+     }
+-    auto dir = ExeDir() / "CrashDumps";
++    auto dir = DataDir() / "CrashDumps";
+     CreateDirectoryW(dir.c_str(), nullptr);
+     SYSTEMTIME t;
+     GetLocalTime(&t);
 @@ -107,8 +109,15 @@ void ApplyNow() {
      if (s.display_mode == DisplayMode::Windowed) {
          RECT r{0, 0, LONG(out.width), LONG(out.height)};
@@ -110,7 +150,16 @@ index cdd9cdb..74e8ab3 100644
          SetWindowLongPtrW(g_hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | visible);
          SetWindowPos(g_hwnd, HWND_NOTOPMOST, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - h) / 2, w, h,
                       SWP_FRAMECHANGED);
-@@ -220,21 +229,62 @@ uint32_t RefreshRate() {
+@@ -179,6 +188,8 @@ std::filesystem::path ExeDir() {
+     return std::filesystem::path(p).parent_path();
+ }
+ 
++std::filesystem::path DataDir() { return kGame.data_dir ? kGame.data_dir() : ExeDir(); }
++
+ int Instance() {
+     static const int n = [] {
+         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
+@@ -220,21 +231,62 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
@@ -182,10 +231,58 @@ index cdd9cdb..74e8ab3 100644
  }
  
  }  // namespace app
+@@ -261,14 +313,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+     std::string log = app::kGame.log;
+     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
+-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
++    if (std::wcsstr(GetCommandLineW(), L"--check-game")) log = "check_game";  // the last play's log is kept
++    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
++    if (app::kGame.early) app::kGame.early();
+     app::Load();
+     if (app::kGame.init) app::kGame.init();
+     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
+     else app::LogSystem();
+ 
+     app::GameFiles game;
+-    if (!app::FindGame(game)) return 1;
++    if (app::kGame.find_game) {
++        if (int code = app::kGame.find_game(game)) return logx::Flush(), std::max(code, 0);
++    } else if (!app::FindGame(game)) {
++        return 1;
++    }
+     if (!app::PrepareGameCode(game)) return 1;
+ 
+     bool splash = app::OpenSplash(), handover = app::StartHandover();
+@@ -304,12 +362,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
+     if (app::Instance())
+         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
+-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
++    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
+         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
+                     MB_ICONERROR);
+         return 1;
+     }
+ 
++    // a pad is no input to Windows: without this the display turns off in a match
++    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+     MSG msg;
+     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+         TranslateMessage(&msg);
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
-index 97de023..8d8c08a 100644
+index 97de023..2ebfe89 100644
 --- a/runtime/app/settings.cpp
 +++ b/runtime/app/settings.cpp
+@@ -37,7 +37,7 @@ Renderer ParseRenderer(const toml::table& t, Renderer fallback) {
+     return fallback;
+ }
+ 
+-std::filesystem::path File() { return ExeDir() / kGame.settings; }
++std::filesystem::path File() { return DataDir() / kGame.settings; }
+ 
+ }  // namespace
+ 
 @@ -68,6 +68,7 @@ void Load() {
      s.render_percent = t["render_percent"].value_or(s.render_percent);
      s.fps_cap = t["fps_cap"].value_or(s.fps_cap);
@@ -212,6 +309,18 @@ index 97de023..8d8c08a 100644
  float RenderScale(uint32_t guest_height) {
      float h = CachedOutput().height * (Get().render_percent / 100.0f);
      return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
+diff --git a/runtime/app/system_info.cpp b/runtime/app/system_info.cpp
+index a739de7..c182a94 100644
+--- a/runtime/app/system_info.cpp
++++ b/runtime/app/system_info.cpp
+@@ -75,6 +75,7 @@ void LogSystem() {
+     char date[32] = {};
+     std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+     LOGR("%ls (%s), %s", kGame.title, IMAGE_XBE, date);
++    if (*kGame.version) LOGR("Version: %s", kGame.version);
+     LOGR("Path: %ls", ExeDir().c_str());
+     LOGR("OS: %s", OsVersion().c_str());
+     SYSTEM_INFO si{};
 diff --git a/runtime/audio/xaudio2.cpp b/runtime/audio/xaudio2.cpp
 index 97b6437..be22e7d 100644
 --- a/runtime/audio/xaudio2.cpp
@@ -254,7 +363,7 @@ index ea8516c..876bed3 100644
  inline constexpr bool kVerbose = true;
  #endif
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index a8851e5..73e8b26 100644
+index a8851e5..1094464 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -267,6 +267,23 @@ DXGI_FORMAT HostFormat(Host h) {
@@ -318,6 +427,15 @@ index a8851e5..73e8b26 100644
      }
      return {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
              std::clamp<LONG>(y1, 0, LONG(h))};
+@@ -881,7 +898,7 @@ void StartCapture(CaptureLog& cap) {
+     char stamp[32];
+     snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
+     std::error_code ec;
+-    cap.dir = std::filesystem::weakly_canonical(app::ExeDir() / CaptureRoot() / stamp, ec);
++    cap.dir = std::filesystem::weakly_canonical(app::DataDir() / CaptureRoot() / stamp, ec);
+     std::filesystem::create_directories(cap.dir, ec);
+     cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
+     cap.i = cap.rt = 0;
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
 index 2828eac..6bd8efa 100644
 --- a/runtime/gpu/backend_common.h
@@ -1310,10 +1428,32 @@ index e8c5f0a..c5f299f 100644
      return z * (1 + zparams.w);
  }
  )";
+diff --git a/runtime/gpu/texturedumper.cpp b/runtime/gpu/texturedumper.cpp
+index a5310aa..fb5e438 100644
+--- a/runtime/gpu/texturedumper.cpp
++++ b/runtime/gpu/texturedumper.cpp
+@@ -494,7 +494,7 @@ bool LatchSettings() {
+     Latched now{s.custom_textures, s.dump_textures, s.texture_dump_format};
+     if (now == g.set) return false;
+     g.set = now;
+-    fs::path root = app::ExeDir() / "textures";
++    fs::path root = app::DataDir() / "textures";
+     g.pack_dir = root / "replacement";
+     if (now.dumping) {
+         g.dump_dir = root / "dumps";
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index d91fd4d..54a412b 100644
+index d91fd4d..571fbbe 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
+@@ -1148,7 +1148,7 @@ bool VulkanBackend::CreateLayouts() {
+ // shadercache beside the exe, one file per exe; without one every pipeline is made from nothing
+ void VulkanBackend::OpenPipelineCache() {
+     std::error_code ec;
+-    std::filesystem::path dir = app::ExeDir() / "shadercache";
++    std::filesystem::path dir = app::DataDir() / "shadercache";
+     std::filesystem::create_directories(dir, ec);
+     wchar_t exe[MAX_PATH];
+     GetModuleFileNameW(nullptr, exe, MAX_PATH);
 @@ -3098,6 +3098,7 @@ void VulkanBackend::PresentImage(uint32_t index) {
      pi.swapchainCount = 1;
      pi.pSwapchains = &swapchain_;

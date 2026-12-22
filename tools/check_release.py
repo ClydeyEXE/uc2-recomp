@@ -2,8 +2,8 @@
 
 Refuses the folder if any file in it contains a certificate key from assets/default.xbe (in hex or raw; the keys are
 never printed), is a byte-for-byte copy of a file under assets/ (the disc), or is a game, image or binary file type
-other than the game exe itself. Without assets/default.xbe the key check cannot run, so that is refused too.
-It also refuses a game exe that imports a Visual C++ runtime DLL (vcruntime, msvcp, the UCRT's api-ms-win-crt
+other than the game exe and its code DLL. Those two may hold no stretch of default.xbe either. Without assets/default.xbe the key check cannot run, so that is refused too.
+It also refuses an exe or DLL that imports a Visual C++ runtime DLL (vcruntime, msvcp, the UCRT's api-ms-win-crt
 forwarders...): a player's PC may not have the redistributable, so the build links the runtime in (/MT, #35).
 
 It also checks recomplauncher.json, RecompLauncher's manifest (#45), which must be at the top of the folder: that it
@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_files import BLOCKED_TYPES, REPO, cert_keys  # noqa: E402
 
 EXE = "ucc2_recomp.exe"
+PROGRAMS = (EXE, "ucc2_recomp.dll")
 MANIFEST = "recomplauncher.json"
 MANIFEST_SCHEMA = "https://recomplauncher.com/schema/recomplauncher.json"
 MANIFEST_REPO = "ClydeyEXE/uc2-recomp"
@@ -94,6 +95,12 @@ def pe_imports(data):
         return names
     except (struct.error, ValueError):
         return None
+
+
+def xbe_stretch(data, xbe):
+    """Whether data holds any of the 4 KiB blocks of the player's default.xbe that are more than filler."""
+    return any(len(set(block)) > 64 and block in data
+               for block in (xbe[at:at + 4096] for at in range(0, len(xbe), 4096 * 8)))
 
 
 def check_manifest(folder):
@@ -204,18 +211,23 @@ def check(folder, keys, assets):
     if not keys:
         return [("(all files)", "cannot be checked for certificate keys: assets/default.xbe is missing")]
     sizes = disc_files(assets) if os.path.isdir(assets) else {}
+    xbe_path = os.path.join(assets, "default.xbe")
+    xbe = open(xbe_path, "rb").read() if os.path.isfile(xbe_path) else b""
     for root, _, names in os.walk(folder):
         for n in names:
             path = os.path.join(root, n)
             rel = os.path.relpath(path, folder).replace(os.sep, "/")
-            if rel != EXE and (BLOCKED_TYPES.search(rel) or rel.lower().endswith(".pdb")):
+            if rel not in PROGRAMS and (BLOCKED_TYPES.search(rel) or rel.lower().endswith(".pdb")):
                 bad.append((rel, "is a game, image or binary file type"))
                 continue
             data = open(path, "rb").read()
-            if rel == EXE:
+            if rel in PROGRAMS:
                 redist = [d for d in pe_imports(data) or [] if REDIST.match(d)]
                 if redist:
                     bad.append((rel, "needs the Visual C++ runtime (%s): build with /MT" % ", ".join(redist)))
+                    continue
+                if xbe_stretch(data, xbe):
+                    bad.append((rel, "contains a stretch of your default.xbe"))
                     continue
             if any(k in data for k in keys):
                 bad.append((rel, "contains a certificate key from your default.xbe"))
