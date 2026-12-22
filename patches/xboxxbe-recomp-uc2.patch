@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 5295a3a..5345874 100644
+index 5295a3a..4dba9ea 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -30,6 +30,7 @@ struct Settings {
@@ -19,7 +19,7 @@ index 5295a3a..5345874 100644
  // the output is 3:2 or wider: the console reports a widescreen TV and the frame is shown 16:9, else 4:3 as on a 4:3 TV
  bool Widescreen();
  // any thread: the shape the frame is shown at, GameInfo::frame_aspect, else the console's 16:9 or 4:3
-@@ -115,6 +118,12 @@ struct GameInfo {
+@@ -115,10 +118,20 @@ struct GameInfo {
      std::vector<std::pair<const char*, const char*>> releases;
      float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
      bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
@@ -32,6 +32,14 @@ index 5295a3a..5345874 100644
  };
  extern const GameInfo kGame;
  
+ // sleeps out the rest of the frame for the fps cap
+ void Pace();
++// under a frame limit, frames whose work varies still reach the screen evenly spaced: the render thread holds each
++// present to the time after the frame's start (FrameStart on the title's thread) that nearly all of them make
++int64_t FrameStart();
++void HoldPresent(int64_t start);
+ 
+ }  // namespace app
 diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
 index a9ad5ad..b13698d 100644
 --- a/runtime/app/game_code.cpp
@@ -47,6 +55,91 @@ index a9ad5ad..b13698d 100644
              g_compiler_bytes = CompilerBytes();
              FlashWindow(hwnd, TRUE);
              return 0;
+diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
+index cdd9cdb..6bd3471 100644
+--- a/runtime/app/main.cpp
++++ b/runtime/app/main.cpp
+@@ -10,6 +10,8 @@
+ #include <timeapi.h>
+ 
+ #include <algorithm>
++#include <array>
++#include <atomic>
+ #include <chrono>
+ #include <csignal>
+ #include <cwchar>
+@@ -220,21 +222,62 @@ uint32_t RefreshRate() {
+ 
+ }  // namespace
+ 
+-void Pace() {
+-    using clock = std::chrono::steady_clock;
+-    static clock::time_point next = clock::now();
++namespace {
++using PaceClock = std::chrono::steady_clock;
++PaceClock::time_point g_frame_start = PaceClock::now();  // the title's thread
++std::atomic<int64_t> g_pace_period{0};
++
++void WaitUntil(PaceClock::time_point t) {
++    thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
++    // the last millisecond is spun: the timer's own error is around half of one
++    auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(t - PaceClock::now()).count() - 1000000;
++    if (left > 0) {
++        LARGE_INTEGER due;
++        due.QuadPart = -(left / 100);
++        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 1000);
++        else Sleep(DWORD(left / 1000000));
++    }
++    while (PaceClock::now() < t) YieldProcessor();
++}
++
++// nanoseconds a frame may take under the limit, 0 without one
++int64_t PacePeriod() {
+     uint32_t cap = Get().fps_cap;
+     if (cap == kFpsCapRefresh) cap = RefreshRate();
+-    auto now = clock::now();
+-    if (!cap) {
+-        next = now;
++    return cap ? 1000000000ll / cap : 0;
++}
++}  // namespace
++
++void Pace() {
++    static PaceClock::time_point next = PaceClock::now();
++    auto now = PaceClock::now();
++    std::chrono::nanoseconds period{PacePeriod()};
++    g_pace_period = period.count();
++    if (!period.count()) {
++        g_frame_start = next = now;
+         return;
+     }
+-    auto period = std::chrono::nanoseconds(1000000000ull / cap);
+     next += period;
+     if (next < now - period) next = now;
+-    while (clock::now() + std::chrono::milliseconds(2) < next) Sleep(1);
+-    while (clock::now() < next) std::this_thread::yield();
++    WaitUntil(next);
++    g_frame_start = std::max(next, now);
++}
++
++int64_t FrameStart() { return g_frame_start.time_since_epoch().count(); }
++
++void HoldPresent(int64_t start) {
++    int64_t period = g_pace_period;
++    if (!period) return;
++    // held to what nearly all of the last frames needed: a lone long one is not waited for from then on
++    static std::array<int64_t, 128> work{};
++    static size_t at = 0;
++    PaceClock::time_point from{PaceClock::duration(start)};
++    int64_t took = std::chrono::duration_cast<std::chrono::nanoseconds>(PaceClock::now() - from).count();
++    work[at++ % work.size()] = std::min(took, period);
++    std::array<int64_t, 128> sorted = work;
++    auto high = sorted.begin() + sorted.size() * 97 / 100;
++    std::nth_element(sorted.begin(), high, sorted.end());
++    WaitUntil(from + std::chrono::nanoseconds(*high));
+ }
+ 
+ }  // namespace app
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
 index 97de023..8d8c08a 100644
 --- a/runtime/app/settings.cpp
@@ -810,7 +903,7 @@ index b1c13f2..61a0725 100644
  // middle and high bytes in green, red and alpha
  inline constexpr const char* kDepthBitsHlsl = R"(
 diff --git a/runtime/gpu/render_thread.cpp b/runtime/gpu/render_thread.cpp
-index d06532d..6def968 100644
+index d06532d..8931310 100644
 --- a/runtime/gpu/render_thread.cpp
 +++ b/runtime/gpu/render_thread.cpp
 @@ -27,6 +27,7 @@
@@ -821,17 +914,20 @@ index d06532d..6def968 100644
  #include "gpu/simple_dirty.h"
  #include "kernel/kernel.h"
  #include "kernel/memory.h"
-@@ -191,7 +192,9 @@ public:
+@@ -191,7 +192,12 @@ public:
  
      void Present(const Surface& front) override {
          auto t = Clock::now();
 +        reflex::Set(reflex::Mark::SimulationEnd, presents_);
          Cmd c{Op::Present};
 +        c.a = uint32_t(presents_);
++        uint64_t start = uint64_t(app::FrameStart());
++        c.b = uint32_t(start);
++        c.c = uint32_t(start >> 32);
          c.s1 = front;
          c.s1.header = Header(front.header);
          cur_->cmds.push_back(c);
-@@ -502,6 +505,10 @@ private:
+@@ -502,6 +508,10 @@ private:
                  b = queue_.front();
                  queue_.pop_front();
              }
@@ -842,13 +938,14 @@ index d06532d..6def968 100644
              for (const Cmd& c : b->cmds) Execute(*b, c);
              uint64_t id = b->id;
              b->cmds.clear();
-@@ -538,7 +545,13 @@ private:
+@@ -538,7 +548,14 @@ private:
              case Op::Draw: inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr); break;
              case Op::Clear: inner_->Clear(state_, c.a, c.size ? data : nullptr, c.b, c.c, c.f, c.d); break;
              case Op::Copy: inner_->Copy(c.s1, c.s2, c.a, c.b, c.c, c.f, c.g); break;
 -            case Op::Present: inner_->Present(c.s1); break;
 +            case Op::Present:
 +                reflex::Set(reflex::Mark::RenderEnd, c.a);
++                app::HoldPresent(int64_t(uint64_t(c.c) << 32 | c.b));
 +                reflex::Set(reflex::Mark::PresentStart, c.a);
 +                inner_->Present(c.s1);
 +                reflex::Set(reflex::Mark::PresentEnd, c.a);
@@ -857,7 +954,7 @@ index d06532d..6def968 100644
              case Op::Sync: inner_->Sync(c.a, 0); break;
              case Op::RecordLate: inner_->RecordLate(c.a); break;
              case Op::Flush: inner_->Flush(); break;
-@@ -582,6 +595,7 @@ private:
+@@ -582,6 +599,7 @@ private:
  
      // the render thread
      State state_;
