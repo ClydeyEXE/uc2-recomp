@@ -295,6 +295,8 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
     keys::PointerInMenu();
     clicks = keys::TakeClicks();
     bool moved = keys::PointerMoved();
+    for (uint32_t* held : {&g_sliding, &g_scrolling, &g_goal, &g_lit})  // the game may have let them go
+        if (*held && !uc::ue::Alive(*held)) *held = 0;
     if (g_goal) {
         if (clicks <= 0) return ToGoal(ctx, page);
         g_goal = 0;

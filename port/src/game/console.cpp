@@ -87,6 +87,12 @@ void uc::ConsoleTick(X86Context& ctx) {
         uc::ue::SetBool(uc::ue::LocalPlayer(), "bStunLockedEnemyCheat", true);
     else if (command.starts_with("foe "))
         GoToFoe(ctx, command.c_str() + 4);
+    else if (command.starts_with("scene "))  // a lesson of the tutorial, from 0
+        for (uint32_t i = 0; i < uc::ue::ObjectCount(); i++) {
+            uint32_t o = uc::ue::Object(i);
+            if (o && uc::ue::IsA(o, "Screenplay") && uc::ue::Get<uint32_t>(o, "Level"))
+                uc::ue::Invoke(ctx, o, "SceneStart", {{"ID", std::atoi(command.c_str() + 6)}});
+        }
     else if (command.starts_with("node "))
         GoToNode(ctx, command.c_str() + 5);
     else

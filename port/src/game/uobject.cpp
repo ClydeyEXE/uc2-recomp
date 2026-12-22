@@ -10,7 +10,7 @@ namespace uc::ue {
 namespace {
 constexpr uint32_t kNames = 0x440560, kObjects = 0x4405CC;  // TArrays: data, count
 // UObject, UField, UStruct, UFunction, UProperty
-constexpr uint32_t kName = 0x24, kClass = 0x28, kSuper = 0x2C, kNext = 0x30, kChildren = 0x34, kParmsSize = 0x66,
+constexpr uint32_t kIndex = 4, kName = 0x24, kClass = 0x28, kSuper = 0x2C, kNext = 0x30, kChildren = 0x34, kParmsSize = 0x66,
                    kOffset = 0x40, kBitMask = 0x54;
 
 struct Key {
@@ -54,6 +54,8 @@ bool IsA(uint32_t object, const char* type) {
 }
 uint32_t ObjectCount() { return R32(kObjects + 4); }
 uint32_t Object(uint32_t index) { return index < ObjectCount() ? R32(R32(kObjects) + index * 4) : 0; }
+
+bool Alive(uint32_t object) { return object && Object(R32(object + kIndex)) == object; }
 
 uint32_t FindClass(const char* name) {
     std::lock_guard guard(g_lock);

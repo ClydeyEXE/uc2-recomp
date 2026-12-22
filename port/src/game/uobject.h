@@ -17,6 +17,7 @@ uint32_t Class(uint32_t object);
 uint32_t Super(uint32_t type);
 bool IsA(uint32_t object, const char* type);
 uint32_t Object(uint32_t index);  // of every object there is; 0 for a hole
+bool Alive(uint32_t object);  // still among the objects, and safe to ask of an address that was one
 uint32_t ObjectCount();
 uint32_t FindClass(const char* name);                      // cached, 0 while not loaded
 uint32_t Property(uint32_t type, const char* name);        // the property object, looked up through the supers

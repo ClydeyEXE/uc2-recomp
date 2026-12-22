@@ -101,13 +101,11 @@ bool Quarters(const float* v, int count) {
 }
 
 // What the HUD draws at a point of the scene (the lock-on ring, the Sonar combo's markers) goes where that point is on
-// the wider picture. It is told apart by when it was drawn: from the point's conversion to the end of that function.
-struct Place {
-    int batch, vertex;
-    bool operator<(const Place& o) const { return batch != o.batch ? batch < o.batch : vertex < o.vertex; }
-};
+// the wider picture. It is told apart by when it was drawn: from the point's conversion to the end of that function. A
+// quad joins the batch there is of its material, so that is what every batch has gained in the meantime.
+using Drawn = std::vector<int>;  // the vertices of each batch
 struct Mark {
-    Place from, to;
+    Drawn from, to;
     float x;
 };
 std::vector<Mark> g_marks;
@@ -115,12 +113,13 @@ uint32_t g_marks_util = 0;   // the canvas utility they are of: the conversion i
 uint32_t g_mark_util = 0;    // the canvas utility of a function that may mark, while it runs
 bool g_marking = false;
 
-Place Drawn(uint32_t util) {
-    int n = int(R32(util + 0x10));
-    return {std::max(n - 1, 0), n > 0 ? int(R32(R32(util + 0xC) + (n - 1) * 64 + 0x10)) : 0};
+Drawn SoFar(uint32_t util) {
+    Drawn d(size_t(std::max(int(R32(util + 0x10)), 0)));
+    for (size_t i = 0; i < d.size(); i++) d[i] = int(R32(R32(util + 0xC) + uint32_t(i) * 64 + 0x10));
+    return d;
 }
 void EndMark() {
-    if (g_marking) g_marks.back().to = Drawn(g_mark_util);
+    if (g_marking) g_marks.back().to = SoFar(g_mark_util);
     g_marking = false;
 }
 void AtScenePoint(uc::ue::ScriptCall& call) {
@@ -132,9 +131,10 @@ void AtScenePoint(uc::ue::ScriptCall& call) {
     if (g_mark_util) EndMark();
     g_mark_util = outer;
 }
-const Mark* Marked(Place at) {
+const Mark* Marked(size_t batch, int vertex) {
+    auto of = [batch](const Drawn& d) { return batch < d.size() ? d[batch] : 0; };
     for (const Mark& m : g_marks)
-        if (!(at < m.from) && at < m.to) return &m;
+        if (vertex >= of(m.from) && vertex < of(m.to)) return &m;
     return nullptr;
 }
 
@@ -230,10 +230,10 @@ X86_FUNC(sub_000AE7B0) {
     __imp__sub_000AE7B0(ctx, base);
     if (!g_mark_util || !Wide()) return;
     EndMark();
-    Place now = Drawn(g_mark_util);
+    Drawn now = SoFar(g_mark_util);
     if (g_marks_util != g_mark_util) g_marks.clear();
     g_marks_util = g_mark_util;
-    g_marks.push_back({now, now, *At<float>(result)});
+    g_marks.push_back({now, {}, *At<float>(result)});
     g_marking = true;
 }
 
@@ -264,9 +264,9 @@ X86_FUNC(sub_00142960) {
         if (wide) {
             // the runs of vertices drawn at a point of the scene, and those between them
             for (int i = 0; i < count;) {
-                const Mark* mark = marked ? Marked({e, i}) : nullptr;
+                const Mark* mark = marked ? Marked(size_t(e), i) : nullptr;
                 int end = marked ? i + 1 : count;
-                while (end < count && Marked({e, end}) == mark) end++;
+                while (end < count && Marked(size_t(e), end) == mark) end++;
                 float* v = At<float>(at) + i * kVertex;
                 if (!mark) Widen(v, end - i, width, centre, spread, quads, nq);
                 else for (int k = 0; k < end - i; k++) v[k * kVertex] += mark->x * (width / kWidth - 1);
@@ -280,7 +280,7 @@ X86_FUNC(sub_00142960) {
         bool marking = g_marking;
         float x = marking ? g_marks.back().x : 0;
         g_marks.clear();
-        if (marking) g_marks.push_back({{0, 0}, {0, 0}, x});  // drawn on after this flush
+        if (marking) g_marks.push_back({{}, {}, x});  // drawn on after this flush
     }
     if (nq) Spread(quads, nq, width - kWidth, half ? kHalfTouch : kTouch);
     __imp__sub_00142960(ctx, base);

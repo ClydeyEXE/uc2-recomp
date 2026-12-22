@@ -59,8 +59,8 @@ void NoAccount(uint32_t page) {
 
 Open* Ours(uint32_t page) {
     auto it = g_pages.find(page);
-    // another page may have the memory of an old one of ours
-    if (it != g_pages.end() && std::strcmp(uc::ue::Name(uc::ue::Class(page)), kHostClass)) {
+    // the game may have let the page go, and another may have its memory
+    if (it != g_pages.end() && (!uc::ue::Alive(page) || std::strcmp(uc::ue::Name(uc::ue::Class(page)), kHostClass))) {
         g_pages.erase(it);
         it = g_pages.end();
     }
@@ -316,9 +316,12 @@ const bool g_hooked = [] {
 void uc::MenuTick(X86Context& ctx, uint32_t viewport) {
     uint32_t controller = Get<uint32_t>(viewport, "GUIController");
     if (uint32_t page = controller ? Get<uint32_t>(controller, "ActivePage") : 0) NoAccount(page);  // the first page is made before its script is taken over
-    for (auto& [page, o] : g_pages) {  // the brightness row's reference picture
-        if (o.page != Page::Graphics || Get<uint8_t>(page, "MenuState") != 2 || !Ours(page)) continue;
-        for (const Line& l : o.lines)
+    for (auto it = g_pages.begin(); it != g_pages.end();) {  // the brightness row's reference picture
+        uint32_t page = it->first;
+        ++it;  // Ours drops a page that is gone
+        Open* o = Ours(page);
+        if (!o || o->page != Page::Graphics || Get<uint8_t>(page, "MenuState") != 2) continue;
+        for (const Line& l : o->lines)
             if (!std::strcmp(l.row.name, kBrightness) && Get<uint8_t>(l.widget, "MenuState") == 2) g_reference_ms = GetTickCount64();
         break;
     }

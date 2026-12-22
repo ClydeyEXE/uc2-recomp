@@ -40,11 +40,13 @@ struct Symbol {
     const char* action;
     const char* menu;
 };
+constexpr const char* kPlus = "+";
 constexpr Symbol kSymbols[] = {
     {'A', "jump", "Enter"},      {'B', "melee", "Escape"},      {'X', "combo", nullptr},   {'Y', "next_weapon", nullptr},
     {'b', "camera", nullptr},    {'c', "taunt", nullptr},       {'l', "alt_fire", "PageUp"}, {'r', "fire", "PageDown"},
     {'7', "dpad_up", "Up"},      {'3', "dpad_down", "Down"},    {'1', "dpad_left", "Left"}, {'5', "dpad_right", "Right"},
     {'>', "pause", "Home"},      {'<', "scores", nullptr},      {'L', "*move", "Arrows"},  {'R', "*look", "Mouse"},
+    {'+', kPlus, kPlus},  // between two that are pressed together: a finishing move's "l+r"
 };
 constexpr size_t kCount = std::size(kSymbols);
 
@@ -100,6 +102,7 @@ std::string Label(const Symbol& s, State state) {
         for (auto [letter, action] : kWays)
             if (s.letter == letter) return First(action, false);
     }
+    if (s.action == kPlus) return kPlus;
     if (!std::strcmp(s.action, "*look")) return "Mouse";
     if (std::strcmp(s.action, "*move")) return First(s.action, menu);
     return "Move:" + First("move_forward", false) + "," + First("strafe_left", false) + "," + First("move_back", false) +
@@ -218,6 +221,13 @@ struct Painter {
         static const std::map<std::string, int> arrows = {{"Up", 0}, {"Right", 1}, {"Down", 2}, {"Left", 3}};
         if (name == "LMB" || name == "RMB" || name == "MMB" || name.rfind("Mouse", 0) == 0 || name.rfind("Wheel", 0) == 0)
             return Mouse(r, name);
+        if (name == kPlus) {
+            gp::Pen pen(white, r.Width * 0.2f);
+            float x = r.X + r.Width / 2, y = r.Y + r.Height / 2, half = r.Width * 0.42f;
+            g.DrawLine(&pen, x - half, y, x + half, y);
+            g.DrawLine(&pen, x, y - half, x, y + half);
+            return;
+        }
         if (name == "Arrows") return Four({"Up", "Left", "Down", "Right"}, r);
         if (name.rfind("Move:", 0) == 0) {
             std::array<std::string, 4> four;
@@ -288,7 +298,7 @@ void Paint(const Places* places, const char* alone, State state, app::Picture& o
 void Tick() {
     static uint32_t font = 0;
     static ULONGLONG looked = 0;
-    auto is = [](uint32_t o) { return o && !std::strcmp(ue::Name(o), kFont) && !std::strcmp(ue::Name(ue::Class(o)), "Font"); };
+    auto is = [](uint32_t o) { return ue::Alive(o) && !std::strcmp(ue::Name(o), kFont) && !std::strcmp(ue::Name(ue::Class(o)), "Font"); };
     if (!is(font)) {
         font = 0;
         ULONGLONG now = GetTickCount64();
