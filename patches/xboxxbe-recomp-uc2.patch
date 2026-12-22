@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 5295a3a..0a6a1b3 100644
+index 5295a3a..4a1e2b7 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -30,6 +30,7 @@ struct Settings {
@@ -44,7 +44,7 @@ index 5295a3a..0a6a1b3 100644
  // what the game repo defines once
  struct Option {  // a setting in the settings file, flag or value
      const char* key;
-@@ -115,10 +130,33 @@ struct GameInfo {
+@@ -115,10 +130,36 @@ struct GameInfo {
      std::vector<std::pair<const char*, const char*>> releases;
      float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
      bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
@@ -72,6 +72,9 @@ index 5295a3a..0a6a1b3 100644
  
  // sleeps out the rest of the frame for the fps cap
  void Pace();
++// A texture the GPU drew, for a title that reads its memory without a lock: the newest finished picture, up to two seconds
++// old at 60 frames a second, without a wait once there is one. The title's thread only
++void ReadDrawn(uint32_t texture);
 +// under a frame limit, frames whose work varies still reach the screen evenly spaced: the render thread holds each
 +// present to the time after the frame's start (FrameStart on the title's thread) that nearly all of them make
 +int64_t FrameStart();
@@ -362,6 +365,23 @@ index ea8516c..876bed3 100644
  #else
  inline constexpr bool kVerbose = true;
  #endif
+diff --git a/runtime/gpu/backend.h b/runtime/gpu/backend.h
+index f09a483..6f41463 100644
+--- a/runtime/gpu/backend.h
++++ b/runtime/gpu/backend.h
+@@ -33,10 +33,10 @@ public:
+     // the CPU is about to touch this resource's memory: write GPU results back first
+     virtual void Sync(uint32_t data_va, uint32_t size) = 0;
+     // a lock that does not wait for the GPU (NOOVERWRITE): a result a frame or two old is what the console gives too
+-    virtual void SyncLate(uint32_t data_va) = 0;
++    virtual void SyncLate(uint32_t data_va, uint32_t age = 0) = 0;  // age: frames old a copy may be, when more than usual
+     // SyncLate in two for the render thread: DeliverLate (any thread) writes the newest finished copy to guest memory,
+     // false when there is none recent; RecordLate (in order with the draws) starts a copy for a later lock
+-    virtual bool DeliverLate(uint32_t) { return false; }
++    virtual bool DeliverLate(uint32_t, uint32_t = 0) { return false; }
+     virtual void RecordLate(uint32_t) {}
+     virtual void Flush() = 0;
+     virtual void SetGamma(const uint8_t* ramp /*3 x 256*/) = 0;
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
 index a8851e5..1094464 100644
 --- a/runtime/gpu/backend_common.cpp
@@ -458,7 +478,7 @@ index 2828eac..6bd8efa 100644
  // shaders and pipeline keys
  DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 1c8b616..1ebf147 100644
+index 1c8b616..05d9851 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
 @@ -32,6 +32,8 @@
@@ -493,6 +513,17 @@ index 1c8b616..1ebf147 100644
  };
  
  // a draw's four texture stages: BindStageTexturesAndTargets fills them, the constants, views and samplers read them
+@@ -241,8 +252,8 @@ public:
+               float src_kx, float src_ky) override;
+     void Present(const Surface& front) override;
+     void Sync(uint32_t data, uint32_t size) override;
+-    void SyncLate(uint32_t data) override;
+-    bool DeliverLate(uint32_t data) override;
++    void SyncLate(uint32_t data, uint32_t age) override;
++    bool DeliverLate(uint32_t data, uint32_t age) override;
+     void RecordLate(uint32_t data) override;
+     void Flush() override;
+     void SetGamma(const uint8_t* ramp) override;
 @@ -258,6 +269,7 @@ private:
      bool ResizeBackBuffers(uint32_t w, uint32_t h, DXGI_FORMAT fmt, DXGI_COLOR_SPACE_TYPE space);
      bool EnsureOutTargets();
@@ -1280,6 +1311,28 @@ index 1c8b616..1ebf147 100644
      CopySource out{t.res.Get(), nullptr};
      if (t.w != t.gw || t.h != t.gh || t.fmt != kBgra) {
          out.down = Shrink(t.srv.Get(), t.gw, t.gh, o);
+@@ -2120,17 +2464,17 @@ void D3D11Backend::Sync(uint32_t data, uint32_t) {
+ 
+ // A NOOVERWRITE lock: the console reads whatever the GPU has finished, so a surface locked every frame gets the newest
+ // finished copy (a frame or two old) and the CPU never waits on the GPU; one locked now and then still waits in Sync
+-void D3D11Backend::SyncLate(uint32_t data) {
+-    if (!DeliverLate(data)) Sync(data, 0);
++void D3D11Backend::SyncLate(uint32_t data, uint32_t age) {
++    if (!DeliverLate(data, age)) Sync(data, 0);
+     RecordLate(data);
+ }
+ 
+-bool D3D11Backend::DeliverLate(uint32_t data) {
++bool D3D11Backend::DeliverLate(uint32_t data, uint32_t age) {
+     std::lock_guard lock(late_lock_);
+     auto it = late_.find(data);
+     if (it == late_.end() || it->second.px.empty()) return false;
+     Late& l = it->second;
+-    if (presents_seen_.load() - l.px_frame > uint64_t(kLateCopies) + 1) return false;
++    if (presents_seen_.load() - l.px_frame > std::max<uint64_t>(kLateCopies + 1, age)) return false;
+     if (l.px_seq > l.delivered) {
+         uint32_t pitch = GuestPitch(l.gw);
+         uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
 @@ -2214,6 +2558,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
  }
  
@@ -1297,7 +1350,7 @@ index 1c8b616..1ebf147 100644
  }
  
 diff --git a/runtime/gpu/d3d12.cpp b/runtime/gpu/d3d12.cpp
-index 8ed3bef..6c1c525 100644
+index 8ed3bef..23c38d5 100644
 --- a/runtime/gpu/d3d12.cpp
 +++ b/runtime/gpu/d3d12.cpp
 @@ -37,6 +37,7 @@
@@ -1308,6 +1361,17 @@ index 8ed3bef..6c1c525 100644
  #include "gpu/texturedumper.h"
  #include "gpu/vertex.h"
  #include "kernel/kernel.h"
+@@ -203,8 +204,8 @@ public:
+     void Present(const Surface& front) override;
+     void WaitGpuFrame(uint64_t n) override;
+     void Sync(uint32_t data, uint32_t size) override;
+-    void SyncLate(uint32_t data) override;
+-    bool DeliverLate(uint32_t data) override;
++    void SyncLate(uint32_t data, uint32_t age) override;
++    bool DeliverLate(uint32_t data, uint32_t age) override;
+     void RecordLate(uint32_t data) override;
+     void Flush() override;
+     void SetGamma(const uint8_t* ramp) override;
 @@ -592,6 +593,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
  
  // another renderer may take the window next: the GPU finishes and ImGui lets go first
@@ -1332,6 +1396,31 @@ index 8ed3bef..6c1c525 100644
      swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
      g_perf.swap += PerfMs(perf_swap);
  
+@@ -2738,12 +2742,12 @@ void D3D12Backend::Sync(uint32_t data, uint32_t) {
+ 
+ // A NOOVERWRITE lock: the console reads whatever the GPU has finished, so a surface locked every frame gets the newest
+ // finished copy (a frame or two old) and the CPU never waits on the GPU; one locked now and then still waits in Sync
+-void D3D12Backend::SyncLate(uint32_t data) {
+-    if (!DeliverLate(data)) Sync(data, 0);
++void D3D12Backend::SyncLate(uint32_t data, uint32_t age) {
++    if (!DeliverLate(data, age)) Sync(data, 0);
+     RecordLate(data);
+ }
+ 
+-bool D3D12Backend::DeliverLate(uint32_t data) {
++bool D3D12Backend::DeliverLate(uint32_t data, uint32_t age) {
+     std::lock_guard lock(late_lock_);
+     auto it = late_.find(data);
+     if (it == late_.end()) return false;
+@@ -2753,7 +2757,7 @@ bool D3D12Backend::DeliverLate(uint32_t data) {
+     int best = -1;
+     for (int i = 0; i < kFrames; i++) {
+         bool finished = l.fence[i] && l.fence[i] <= done;
+-        bool recent = now - l.frame[i] <= uint64_t(kFrames) + 1;
++        bool recent = now - l.frame[i] <= std::max<uint64_t>(kFrames + 1, age);
+         bool newest = best < 0 || l.fence[i] > l.fence[best];
+         if (finished && recent && newest) best = i;
+     }
 diff --git a/runtime/gpu/pass_hlsl.h b/runtime/gpu/pass_hlsl.h
 index b1c13f2..61a0725 100644
 --- a/runtime/gpu/pass_hlsl.h
@@ -1354,7 +1443,7 @@ index b1c13f2..61a0725 100644
  // middle and high bytes in green, red and alpha
  inline constexpr const char* kDepthBitsHlsl = R"(
 diff --git a/runtime/gpu/render_thread.cpp b/runtime/gpu/render_thread.cpp
-index d06532d..8931310 100644
+index d06532d..b4486cd 100644
 --- a/runtime/gpu/render_thread.cpp
 +++ b/runtime/gpu/render_thread.cpp
 @@ -27,6 +27,7 @@
@@ -1378,6 +1467,17 @@ index d06532d..8931310 100644
          c.s1 = front;
          c.s1.header = Header(front.header);
          cur_->cmds.push_back(c);
+@@ -214,8 +220,8 @@ public:
+ 
+     void Sync(uint32_t data, uint32_t) override { ReadBack(data, false); }
+ 
+-    void SyncLate(uint32_t data) override {
+-        if (!inner_->DeliverLate(data)) {
++    void SyncLate(uint32_t data, uint32_t age) override {
++        if (!inner_->DeliverLate(data, age)) {
+             if (diag::Perf()) LOG_FIRST(16, "render thread: no finished copy of %08X for a NOOVERWRITE lock, reading it back now", data);
+             written_.insert(data);
+             ReadBack(data, true);
 @@ -502,6 +508,10 @@ private:
                  b = queue_.front();
                  queue_.pop_front();
@@ -1442,9 +1542,20 @@ index a5310aa..fb5e438 100644
      if (now.dumping) {
          g.dump_dir = root / "dumps";
 diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
-index d91fd4d..571fbbe 100644
+index d91fd4d..35f02ef 100644
 --- a/runtime/gpu/vulkan.cpp
 +++ b/runtime/gpu/vulkan.cpp
+@@ -528,8 +528,8 @@ public:
+               float src_kx, float src_ky) override;
+     void Present(const Surface& front) override;
+     void Sync(uint32_t data, uint32_t size) override;
+-    void SyncLate(uint32_t data) override;
+-    bool DeliverLate(uint32_t data) override;
++    void SyncLate(uint32_t data, uint32_t age) override;
++    bool DeliverLate(uint32_t data, uint32_t age) override;
+     void RecordLate(uint32_t data) override;
+     // the GPU is idle after it: every report asked for so far is written, as a title waiting on one expects
+     void Flush() override {
 @@ -1148,7 +1148,7 @@ bool VulkanBackend::CreateLayouts() {
  // shadercache beside the exe, one file per exe; without one every pipeline is made from nothing
  void VulkanBackend::OpenPipelineCache() {
@@ -1462,6 +1573,31 @@ index d91fd4d..571fbbe 100644
      VkResult r = vkQueuePresentKHR(queue_, &pi);
      if (r == VK_SUBOPTIMAL_KHR || r == VK_ERROR_OUT_OF_DATE_KHR) swap_stale_ = true;
      if (r == VK_ERROR_DEVICE_LOST) lost_ = true;
+@@ -3278,12 +3279,12 @@ void VulkanBackend::Sync(uint32_t data, uint32_t) {
+ 
+ // A NOOVERWRITE lock: the console reads whatever the GPU has finished, so a surface locked every frame gets the newest
+ // finished copy (a frame or two old) and the CPU never waits on the GPU; one locked now and then still waits in Sync
+-void VulkanBackend::SyncLate(uint32_t data) {
+-    if (!DeliverLate(data)) Sync(data, 0);
++void VulkanBackend::SyncLate(uint32_t data, uint32_t age) {
++    if (!DeliverLate(data, age)) Sync(data, 0);
+     RecordLate(data);
+ }
+ 
+-bool VulkanBackend::DeliverLate(uint32_t data) {
++bool VulkanBackend::DeliverLate(uint32_t data, uint32_t age) {
+     std::lock_guard lock(late_lock_);
+     auto it = late_.find(data);
+     if (it == late_.end()) return false;
+@@ -3293,7 +3294,7 @@ bool VulkanBackend::DeliverLate(uint32_t data) {
+     int best = -1;
+     for (int i = 0; i < kFrames; i++) {
+         bool finished = l.value[i] && l.value[i] <= done;
+-        bool recent = now - l.frame[i] <= uint64_t(kFrames) + 1;
++        bool recent = now - l.frame[i] <= std::max<uint64_t>(kFrames + 1, age);
+         bool newest = best < 0 || l.value[i] > l.value[best];
+         if (finished && recent && newest) best = i;
+     }
 diff --git a/runtime/kernel/boot.cpp b/runtime/kernel/boot.cpp
 index 593c5cf..bd6ee80 100644
 --- a/runtime/kernel/boot.cpp
@@ -1523,7 +1659,7 @@ index 3b24d51..7dbd492 100644
      }
      ctx.esp = esp;
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
-index 470aa49..292d6bc 100644
+index 470aa49..c1ca55e 100644
 --- a/runtime/xdk/d3d8.cpp
 +++ b/runtime/xdk/d3d8.cpp
 @@ -22,6 +22,7 @@
@@ -1545,7 +1681,21 @@ index 470aa49..292d6bc 100644
      for (uint32_t s = 0; s < 4; s++) {
          uint32_t stage = kTextureState + s * kStageStates * 4;
          for (uint32_t i = 0; i < gpu::kTssBumpEnvMat00; i++) g_state.tss[s][i] = R32(stage + GuestTss(i) * 4);
-@@ -615,9 +620,9 @@ HLE_STDCALL(D3DDevice_MakeSpace, 0) {
+@@ -529,6 +534,13 @@ HLE_WRAP(Lock2DSurface, 6) {
+         g_backend->SyncLate(mem::VirtualFromPhysical(R32(res + 4)));
+     }
+ }
++namespace app {
++void ReadDrawn(uint32_t texture) {
++    if (!g_backend) return;
++    std::lock_guard<std::recursive_mutex> lock(g_lock);
++    g_backend->SyncLate(mem::VirtualFromPhysical(R32(texture + 4)), 120);
++}
++}  // namespace app
+ HLE_STDCALL(D3DResource_BlockUntilNotBusy, 1) {
+     if (a[0] && g_backend) {
+         std::lock_guard<std::recursive_mutex> lock(g_lock);
+@@ -615,9 +627,9 @@ HLE_STDCALL(D3DDevice_MakeSpace, 0) {
      return ScratchPush();
  }
  HLE_STDCALL(D3D_MakeRequestedSpace, 2) {
@@ -1557,7 +1707,7 @@ index 470aa49..292d6bc 100644
  }
  
  HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
-@@ -668,6 +673,7 @@ HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
+@@ -668,6 +680,7 @@ HLE_STDCALL(D3DDevice_FlushVertexCache, 0) { return 0; }
  HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
      uint8_t ramp[768];
      std::memcpy(ramp, HostPtr(a[1]), 768);
@@ -1565,7 +1715,7 @@ index 470aa49..292d6bc 100644
      if (XDK_CDevice_GammaRamps != xdk::kUnknown)
          for (uint32_t slot = 0; slot < 2; slot++)
              std::memcpy(HostPtr(kDevice + XDK_CDevice_GammaRamps + slot * sizeof(ramp)), ramp, sizeof(ramp));
-@@ -696,6 +702,7 @@ void ApplyRenderTarget(X86Context& ctx, uint32_t rt, uint32_t zs) {
+@@ -696,6 +709,7 @@ void ApplyRenderTarget(X86Context& ctx, uint32_t rt, uint32_t zs) {
  
  HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1573,7 +1723,7 @@ index 470aa49..292d6bc 100644
      uint32_t rt = a[0] ? a[0] : Dev(kDevRenderTarget);
      ApplyRenderTarget(ctx, rt, a[1]);
      // SetRenderTarget resets the viewport to the whole target, through SetViewport, which drops the scissors
-@@ -710,6 +717,7 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
+@@ -710,6 +724,7 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
  // (rt, zs, flags): the surfaces alone, the viewport stays as it was
  HLE_STDCALL(D3DDevice_SetRenderTargetFast, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1581,7 +1731,7 @@ index 470aa49..292d6bc 100644
      ApplyRenderTarget(ctx, a[0], a[1]);
      return 0;
  }
-@@ -751,18 +759,41 @@ namespace {
+@@ -751,18 +766,41 @@ namespace {
  std::atomic<uint32_t> g_presents{0};
  }  // namespace
  
@@ -1623,7 +1773,7 @@ index 470aa49..292d6bc 100644
      g_presents++;
      // the kept display is shown until the title presents its own
      kernel::SetSavedDataAddress(0);
-@@ -771,12 +802,16 @@ static uint32_t SwapFrame() {
+@@ -771,12 +809,16 @@ static uint32_t SwapFrame() {
          uint32_t i = Dev(kDevSwapCount) & 1;
          if (Dev(XDK_CDevice_GammaPending + i * 4) == 1) {
              SetDev(XDK_CDevice_GammaPending + i * 4, 0);
@@ -1640,7 +1790,7 @@ index 470aa49..292d6bc 100644
      // like the XDK, the surfaces stay put and their memory rotates: titles keep back buffer pointers and copy its data
      uint32_t last = g_buffers[g_buffer_count - 1], data = R32(last + 4), lk = R32(last + 8);
      for (uint32_t i = g_buffer_count - 1; i > 0; i--) {
-@@ -800,6 +835,7 @@ HLE_STDCALL(D3DDevice_Present, 4) {
+@@ -800,6 +842,7 @@ HLE_STDCALL(D3DDevice_Present, 4) {
  
  HLE_STDCALL(D3DDevice_Clear, 6) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1648,7 +1798,7 @@ index 470aa49..292d6bc 100644
      const uint8_t* rects = a[0] && a[1] ? static_cast<const uint8_t*>(HostPtr(a[1])) : nullptr;
      if (g_backend) g_backend->Clear(g_state, a[0], rects, a[2], a[3], ArgF(a, 4), a[5]);
      return 0;
-@@ -810,6 +846,7 @@ HLE_STDCALL(D3DDevice_Clear, 6) {
+@@ -810,6 +853,7 @@ HLE_STDCALL(D3DDevice_Clear, 6) {
  HLE_STDCALL(D3DDevice_Reset, 1) {
      constexpr uint32_t kClearTargetAndZ = 3;
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1656,7 +1806,7 @@ index 470aa49..292d6bc 100644
      ApplyRenderTarget(ctx, g_buffers[1], g_depth);
      SetFrameBuffers("Reset", a[0]);
      if (g_backend) g_backend->Clear(g_state, 0, nullptr, kClearTargetAndZ, 0, 1.0f, 0);
-@@ -818,6 +855,7 @@ HLE_STDCALL(D3DDevice_Reset, 1) {
+@@ -818,6 +862,7 @@ HLE_STDCALL(D3DDevice_Reset, 1) {
  
  HLE_STDCALL(D3DDevice_CopyRects, 5) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1664,7 +1814,7 @@ index 470aa49..292d6bc 100644
      bool frame = std::find(g_buffers.begin(), g_buffers.end(), a[0]) != g_buffers.end();
      float kx = frame ? g_ms_x * g_bb_x : 1, ky = frame ? g_ms_y * g_bb_y : 1;
      if (g_backend) g_backend->Copy(SurfaceOf(a[0]), SurfaceOf(a[3]), a[2], a[1], a[4], kx, ky);
-@@ -826,6 +864,7 @@ HLE_STDCALL(D3DDevice_CopyRects, 5) {
+@@ -826,6 +871,7 @@ HLE_STDCALL(D3DDevice_CopyRects, 5) {
  
  HLE_STDCALL(D3DDevice_SetViewport, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1672,7 +1822,7 @@ index 470aa49..292d6bc 100644
      uint32_t v = a[0];
      // null keeps the stored viewport, as the library does
      if (v) g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
-@@ -836,6 +875,7 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
+@@ -836,6 +882,7 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
  
  HLE_STDCALL(D3DDevice_SetScissors, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1680,7 +1830,7 @@ index 470aa49..292d6bc 100644
      g_state.scissor_count = std::min<uint32_t>(a[0], 8);
      for (uint32_t i = 0; i < g_state.scissor_count * 4; i++) g_state.scissors[i] = R32(a[2] + i * 4);
      return 0;
-@@ -851,12 +891,14 @@ HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
+@@ -851,12 +898,14 @@ HLE_STDCALL(D3DDevice_SetScreenSpaceOffset, 2) {
  // render states
  
  HLE_FASTCALL(D3DDevice_SetRenderState_Simple, 0) {
@@ -1695,7 +1845,7 @@ index 470aa49..292d6bc 100644
      uint32_t guest = a[0], v = a[1], rs = HostRs(guest);
      if (rs < gpu::kRsDeferredFirst) {
          uint32_t method = R32(kSimpleEncode + guest * 4) & 0x1FFC;
-@@ -870,6 +912,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
+@@ -870,6 +919,7 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
  
  #define COMPLEX_STATE(name, rs)                       \
      HLE_STDCALL(D3DDevice_SetRenderState_##name, 1) { \
@@ -1703,7 +1853,7 @@ index 470aa49..292d6bc 100644
          SetComplex(rs, a[0]);                         \
          return 0;                                     \
      }
-@@ -953,6 +996,7 @@ float ProjectionFarW(const float* m) {
+@@ -953,6 +1003,7 @@ float ProjectionFarW(const float* m) {
  // their own vertex programs' screen transform
  HLE_STDCALL(D3DDevice_GetProjectionViewportMatrix, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1711,7 +1861,7 @@ index 470aa49..292d6bc 100644
      const auto& v = g_state.viewport;
      float hw = v.w * 0.5f;
      float hh = v.h * 0.5f;
-@@ -986,6 +1030,7 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
+@@ -986,6 +1037,7 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
      uint32_t i = a[0], l = a[1];
      if (i < 8 && l) {
          std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1719,7 +1869,7 @@ index 470aa49..292d6bc 100644
          std::memcpy(g_state.lights[i].data(), HostPtr(l), 26 * 4);
      }
  }
-@@ -993,6 +1038,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
+@@ -993,6 +1045,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
      uint32_t i = a[0], on = a[1];
      if (i < 8) {
          std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1727,7 +1877,7 @@ index 470aa49..292d6bc 100644
          g_state.light_enable = on ? g_state.light_enable | 1u << i : g_state.light_enable & ~(1u << i);
      }
  }
-@@ -1001,6 +1047,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
+@@ -1001,6 +1054,7 @@ HLE_WRAP(D3DDevice_LightEnable, 2) {
  
  HLE_STDCALL(D3DDevice_SetTexture, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1735,7 +1885,7 @@ index 470aa49..292d6bc 100644
      uint32_t stage = a[0] & 3, tex = a[1];
      uint32_t old = Dev(kDevTextures + stage * 4);
      // bound again: the AddRef and Release would cancel out
-@@ -1017,6 +1064,7 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
+@@ -1017,6 +1071,7 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
  HLE_STDCALL(D3DDevice_SetPalette, 2) {
      XDK_REQUIRE("d3d", XDK_KEY(CDevice_Palettes));
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1743,7 +1893,7 @@ index 470aa49..292d6bc 100644
      uint32_t stage = a[0] & 3, pal = a[1];
      uint32_t old = Dev(kDevPalettes + stage * 4);
      AddRef(ctx, pal);
-@@ -1030,6 +1078,7 @@ HLE_STDCALL(D3DDevice_SetPalette, 2) {
+@@ -1030,6 +1085,7 @@ HLE_STDCALL(D3DDevice_SetPalette, 2) {
  // bound through a header of the stage's own holding the bound texture's fields with the new data and format.
  HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1751,7 +1901,7 @@ index 470aa49..292d6bc 100644
      static uint32_t headers[4];
      // texture methods from 0x1B00, 0x40 per stage
      uint32_t stage = (((a[0] & 0x1FFC) - 0x1B00) >> 6) & 3, cur = g_state.textures[stage];
-@@ -1044,6 +1093,7 @@ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
+@@ -1044,6 +1100,7 @@ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
  
  HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1759,7 +1909,7 @@ index 470aa49..292d6bc 100644
      uint32_t n = a[0] & 15, vb = a[1], stride = a[2];
      uint32_t old = R32(kStreams + n * kStreamSize + XDK_Stream_Buffer);
      bool same = vb == old;
-@@ -1058,6 +1108,7 @@ HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
+@@ -1058,6 +1115,7 @@ HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
  HLE_STDCALL(D3DDevice_SetIndices, 2) {
      XDK_REQUIRE("d3d", XDK_DATA(D3D_IndexData));
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1767,7 +1917,7 @@ index 470aa49..292d6bc 100644
      uint32_t ib = a[0];
      uint32_t old = Dev(kDevIndexBuffer);
      bool same = ib == old;
-@@ -1076,6 +1127,7 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
+@@ -1076,6 +1134,7 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
  
  HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1775,7 +1925,7 @@ index 470aa49..292d6bc 100644
      uint32_t decl = a[0], func = a[1], out = a[2];
      auto vs = std::make_shared<gpu::VertexShader>();
      if (decl) {
-@@ -1108,6 +1160,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
+@@ -1108,6 +1167,7 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
  
  HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1783,7 +1933,7 @@ index 470aa49..292d6bc 100644
      auto it = g_vs.find(a[0]);
      if (it != g_vs.end()) {
          mem::FreeSystem(a[0] & ~1u);
-@@ -1119,6 +1172,7 @@ HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
+@@ -1119,6 +1179,7 @@ HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
  // (handle, data, size in and out): the program as it was given, the size alone without data or room
  HLE_STDCALL(D3DDevice_GetVertexShaderFunction, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1791,7 +1941,7 @@ index 470aa49..292d6bc 100644
      auto it = g_vs.find(a[0]);
      uint32_t words = it == g_vs.end() ? 0 : uint32_t(it->second->program.size());
      uint32_t need = words ? 4 + words * 4 : 0, room = R32(a[2]);
-@@ -1151,6 +1205,7 @@ void ResetAbsentColours(uint32_t handle, const gpu::VertexShader* vs) {
+@@ -1151,6 +1212,7 @@ void ResetAbsentColours(uint32_t handle, const gpu::VertexShader* vs) {
  
  HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1799,7 +1949,7 @@ index 470aa49..292d6bc 100644
      Walk(Dev(kDevPush));  // older pushed program starts first
      uint32_t h = a[0];
      g_state.vs_handle = h;
-@@ -1172,7 +1227,16 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
+@@ -1172,7 +1234,16 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
      return 0;
  }
  
@@ -1816,7 +1966,7 @@ index 470aa49..292d6bc 100644
      uint32_t reg = a[0];
      if (reg < 192) std::memcpy(g_state.vsc[reg].data(), HostPtr(a[1]), 16);
      return 0;
-@@ -1180,6 +1244,7 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstant1Fast, 0) {
+@@ -1180,6 +1251,7 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstant1Fast, 0) {
  
  // XDK 3911: (register -96..95, data, vector count), the library adds the 96
  HLE_STDCALL(D3DDevice_SetVertexShaderConstant, 3) {
@@ -1824,7 +1974,7 @@ index 470aa49..292d6bc 100644
      uint32_t reg = a[0] + 96, src = a[1], count = a[2];
      for (uint32_t i = 0; i < count && reg + i < 192; i++) {
          std::memcpy(g_state.vsc[reg + i].data(), HostPtr(src + i * 16), 16);
-@@ -1188,18 +1253,21 @@ HLE_STDCALL(D3DDevice_SetVertexShaderConstant, 3) {
+@@ -1188,18 +1260,21 @@ HLE_STDCALL(D3DDevice_SetVertexShaderConstant, 3) {
  }
  
  HLE_FASTCALL(D3DDevice_SetVertexShaderConstant1, 0) {
@@ -1846,7 +1996,7 @@ index 470aa49..292d6bc 100644
      uint32_t reg = a[0], src = a[1], dwords = a[2];
      for (uint32_t i = 0; i < dwords / 4 && reg + i < 192; i++) std::memcpy(g_state.vsc[reg + i].data(), HostPtr(src + i * 16), 16);
      return 0;
-@@ -1305,6 +1373,7 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
+@@ -1305,6 +1380,7 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
  // (handle, slot): the program a shader was made with, stored at the slot
  HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1854,7 +2004,7 @@ index 470aa49..292d6bc 100644
      auto it = g_vs.find(a[0]);
      if (it == g_vs.end()) {
          LOG_FIRST(8, "d3d: LoadVertexShader with unknown handle %08X", a[0]);
-@@ -1317,6 +1386,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+@@ -1317,6 +1393,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
  // (function, slot)
  HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1862,7 +2012,7 @@ index 470aa49..292d6bc 100644
      StoreProgram(a[1], FunctionWords(a[0]));
      return 0;
  }
-@@ -1324,6 +1394,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
+@@ -1324,6 +1401,7 @@ HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
  // (handle, slot): the program at the slot runs with the handle's inputs; handle 0 only moves the start
  HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1870,7 +2020,7 @@ index 470aa49..292d6bc 100644
      Walk(Dev(kDevPush));  // older pushed program starts first
      uint32_t handle = a[0];
      bool program_bound = (g_state.vs_handle & 1) && g_state.vs;
-@@ -1337,6 +1408,7 @@ HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
+@@ -1337,6 +1415,7 @@ HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
  }
  HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1878,7 +2028,7 @@ index 470aa49..292d6bc 100644
      g_own_constants = a[0] & 0x10;  // D3DSCM_NORESERVEDCONSTANTS
      UpdateViewportConstants();
      return 0;
-@@ -1344,6 +1416,7 @@ HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) {
+@@ -1344,6 +1423,7 @@ HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) {
  
  HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1886,7 +2036,7 @@ index 470aa49..292d6bc 100644
      auto ps = std::make_shared<gpu::PixelShader>();
      std::memcpy(ps->def, HostPtr(a[0]), sizeof(ps->def));
      uint32_t rec = mem::AllocSystem(16, 16);
-@@ -1355,13 +1428,16 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
+@@ -1355,13 +1435,16 @@ HLE_STDCALL(D3DDevice_CreatePixelShader, 2) {
  
  HLE_STDCALL(D3DDevice_DeletePixelShader, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1903,7 +2053,7 @@ index 470aa49..292d6bc 100644
      if (!a[0]) return 0;
      auto it = g_ps.find(a[0]);
      if (it != g_ps.end()) {
-@@ -1405,6 +1481,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
+@@ -1405,6 +1488,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
  
  HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1911,7 +2061,7 @@ index 470aa49..292d6bc 100644
      uint32_t reg = a[0], src = a[1], n = a[2];
      for (uint32_t i = 0; i < n && reg + i < 16; i++) std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
      gpu::ApplyPixelConstants(g_state, reg, n);
-@@ -1416,6 +1493,7 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
+@@ -1416,6 +1500,7 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
  
  HLE_STDCALL(D3DDevice_DrawVertices, 3) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1919,7 +2069,7 @@ index 470aa49..292d6bc 100644
      Walk(Dev(kDevPush));  // a visibility test begun since the last draw counts this one
      SyncDeferred();
      if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
-@@ -1481,6 +1559,7 @@ uint32_t VertexBytes() {
+@@ -1481,6 +1566,7 @@ uint32_t VertexBytes() {
  uint32_t g_push_begin = 0;
  }  // namespace
  
@@ -1927,7 +2077,7 @@ index 470aa49..292d6bc 100644
  // Begin/End immediate mode. Titles inline Begin and the vertex data calls, so their commands are read from the scratch buffer.
  namespace d3d {
  namespace {
-@@ -1627,19 +1706,9 @@ bool ApplyProgramStart(uint32_t m, uint32_t v) {
+@@ -1627,19 +1713,9 @@ bool ApplyProgramStart(uint32_t m, uint32_t v) {
  // are run, constants and program starts are stored, the rest is skipped
  void Walk(uint32_t end) {
      if (!g_walk || end < g_walk || end > g_scratch_push + g_scratch_size) return;
@@ -1949,7 +2099,7 @@ index 470aa49..292d6bc 100644
  }
  }  // namespace
  }  // namespace d3d
-@@ -1662,6 +1731,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVerticesUP, 5) {
+@@ -1662,6 +1738,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVerticesUP, 5) {
  // a primitive between two begin/end writes with its vertices inline or as vertex data, other methods as simple states.
  HLE_STDCALL(D3DDevice_BeginPush, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1957,7 +2107,7 @@ index 470aa49..292d6bc 100644
      g_push_begin = ScratchPush(a[0] * 4);
      return g_push_begin;
  }
-@@ -1675,12 +1745,25 @@ static void DrawInline(uint32_t prim, const std::vector<uint32_t>& vertices) {
+@@ -1675,12 +1752,25 @@ static void DrawInline(uint32_t prim, const std::vector<uint32_t>& vertices) {
      else LOG_FIRST(8, "d3d: EndPush primitive %u dropped, %u bytes of vertices of %u", prim, bytes, stride);
  }
  
@@ -1984,7 +2134,7 @@ index 470aa49..292d6bc 100644
      for (uint32_t p = begin; begin && p + 4 <= end;) {
          // count in bits 18 to 28, bit 30 keeps the method for every value
          uint32_t head = R32(p), method = head & 0x1FFC, n = (head >> 18) & 0x7FF;
-@@ -1695,10 +1778,21 @@ static void RunCommands(uint32_t begin, uint32_t end) {
+@@ -1695,10 +1785,21 @@ static void RunCommands(uint32_t begin, uint32_t end) {
              if (m == kInlineArray) {
                  if (prim) vertices.push_back(v);
              } else if (m == kBeginEnd) {
@@ -2007,7 +2157,7 @@ index 470aa49..292d6bc 100644
              } else if ((m >= kArrayOffsets && m < kArrayFormatsEnd) || (m >= kArrayDraws && m < kInlineArray)) {
                  LOG_FIRST(16, "d3d: pushed commands draw from vertex arrays (method %04X), which is not run", m);
              } else if (!ApplyConstant(m, v) && !ApplyImmediate(m, v) && m >> 2 < g_state.simple.size()) {
-@@ -1710,6 +1804,7 @@ static void RunCommands(uint32_t begin, uint32_t end) {
+@@ -1710,6 +1811,7 @@ static void RunCommands(uint32_t begin, uint32_t end) {
  
  HLE_STDCALL(D3DDevice_EndPush, 1) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -2015,7 +2165,7 @@ index 470aa49..292d6bc 100644
      RunCommands(g_push_begin, a[0]);
      g_push_begin = 0;
      ScratchPush();
-@@ -1720,6 +1815,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
+@@ -1720,6 +1822,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
  // Common, Data, Lock, Size; the library runs Size less its last dword.
  HLE_STDCALL(D3DDevice_RunPushBuffer, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -2023,7 +2173,7 @@ index 470aa49..292d6bc 100644
      uint32_t data = R32(a[0] + 4), size = R32(a[0] + 12);
      LOG_FIRST(8, "d3d: RunPushBuffer %08X, %u bytes, first command %08X", data, size, size ? R32(data) : 0);
      if (a[1]) LOG_FIRST(1, "d3d: RunPushBuffer fixups are not applied");
-@@ -1746,6 +1842,7 @@ constexpr uint32_t kSurfaceSize = 16;
+@@ -1746,6 +1849,7 @@ constexpr uint32_t kSurfaceSize = 16;
  // (index, tile): the frame buffer memory a title wraps in its own textures, as 007 does for a depth texture
  HLE_STDCALL(D3DDevice_GetTile, 2) {
      std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -2031,7 +2181,7 @@ index 470aa49..292d6bc 100644
      uint32_t tile = a[1];
      std::memset(HostPtr(tile), 0, kTileBytes);
      uint32_t surface = 0;
-@@ -1781,3 +1878,30 @@ HLE_STDCALL(D3DDevice_End, 0) {
+@@ -1781,3 +1885,30 @@ HLE_STDCALL(D3DDevice_End, 0) {
      SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x1800u);
      return 0;
  }
