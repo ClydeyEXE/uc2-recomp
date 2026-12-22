@@ -74,16 +74,22 @@ std::string First(const std::string& id, bool menu) {
     return "-";
 }
 
-// what is on the screen where a symbol's keys depend on it: the first four are a match's, as keys::Showing
-enum State { kPlay, kUpper, kLower, kTaunts, kMenu, kStates };
-State Now() { return MenuShown() ? kMenu : keys::Finishing() ? kPlay : State(keys::NowShowing()); }
+// what is on the screen where a symbol's keys depend on it
+enum State { kPlay, kPowers, kTaunts, kMenu, kStates };
+State Now() {
+    if (MenuShown()) return kMenu;
+    keys::Showing showing = keys::NowShowing();
+    if (keys::Finishing() || showing == keys::Showing::Nothing) return kPlay;
+    return showing == keys::Showing::Taunts ? kTaunts : kPowers;
+}
 
 std::string Label(const Symbol& s, State state) {
     bool menu = state == kMenu;
     if (menu && s.menu) return s.menu;
-    if (state == kUpper || state == kLower)  // the open power menu's lit row
-        for (int i = 0; i < 3; i++)
-            if (s.letter == "lAr"[i]) return std::string(1, char('1' + i + (state == kLower ? 3 : 0)));
+    if (state == kPowers) {  // the open power menu: the mouse button of the side it is on
+        if (s.letter == 'l') return "LMB";
+        if (s.letter == 'r') return "RMB";
+    }
     if (state == kTaunts) {
         if (s.letter == '7') return "Wheel Up";
         if (s.letter == '3') return "Wheel Down";

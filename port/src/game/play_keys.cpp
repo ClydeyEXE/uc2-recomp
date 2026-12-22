@@ -1,5 +1,5 @@
 // What a keyboard does in a match that the controller has no button for: a weapon by its number or either way with the
-// wheel, a power by its number while their menu is open, the scoreboard for as long as its key is down
+// wheel, a power by the mouse button of its side while their menu is open, the scoreboard for as long as its key is down
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

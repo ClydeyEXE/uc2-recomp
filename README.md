@@ -61,7 +61,7 @@ take the mouse, and the button symbols in the game change to your keys:
 | Pistols, energy, explosive weapon | 1, 2, 3, or the wheel |
 | Change weapon, pick up a weapon | E |
 | Melee | Q or mouse button 4 |
-| Power menu | F or mouse button 5, then 1 to 6 (hold it to keep the menu open) |
+| Power menu | F or mouse button 5, twice for the lower row; then left button, Space or right button (hold it to keep the menu open) |
 | Finish a stunned enemy | F, E, then the keys shown: W A S D, Space and the mouse buttons |
 | Lock on | Middle button or Shift |
 | First or third person | V |

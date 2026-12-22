@@ -317,16 +317,17 @@ void Join(input::Pad& p) {
     }
     Showing showing = menu ? Showing::Nothing : NowShowing();
     bool powers = showing == Showing::UpperPowers || showing == Showing::LowerPowers;
-    // 1 to 6 choose from the open power menu, and the mouse buttons the left and the right of its lit row. Such a press
-    // is nothing else for as long as it is held, and one from before the menu opened stays what it was
-    constexpr int kPowerKeys[] = {'1', '2', '3', '4', '5', '6', VK_LBUTTON, VK_RBUTTON};
+    // with the power menu open the mouse buttons choose the left and the right of its lit row; the middle is the jump key,
+    // as the game has it. Such a press is nothing else for as long as it is held, and one from before the menu opened
+    // stays what it was
+    constexpr int kPowerKeys[] = {VK_LBUTTON, VK_RBUTTON};
     static bool was_down[std::size(kPowerKeys)] = {}, chose[std::size(kPowerKeys)] = {};
     for (size_t i = 0; i < std::size(kPowerKeys); i++) {
         bool down = Down(kPowerKeys[i]);
         // with a finishing move's buttons up too, the symbols show the mouse buttons as the game has them
-        if (down && !was_down[i] && powers && (i < 6 || !Finishing())) {
+        if (down && !was_down[i] && powers && !Finishing()) {
             int row = showing == Showing::LowerPowers ? 3 : 0;
-            g_commands |= 1u << (Power1 + (i < 6 ? int(i) : row + (i == 6 ? 0 : 2)));
+            g_commands |= 1u << (Power1 + row + (i ? 2 : 0));
             chose[i] = true, used = true;
         }
         if (!down) chose[i] = false;
