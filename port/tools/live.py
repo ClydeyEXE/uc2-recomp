@@ -6,7 +6,7 @@ import drive_match as D
 from PIL import Image,ImageDraw
 L=B+"live/"; K=dict(UP="1",DOWN="2",LEFT="4",RIGHT="8",START="10",BACK="20",L3="40",R3="80",A="100",B="200",X="400",Y="800",BLACK="1000",WHITE="2000",LT="4000",RT="8000",STICK="0")
 def busy(): return "game.exe" in subprocess.run(["tasklist"],capture_output=True,text=True).stdout.lower()
-VK=dict(F11=122,SPACE=32,ENTER=13,ESCAPE=27,TAB=9,SHIFT=16,UP=38,DOWN=40,LEFT=37,RIGHT=39)
+VK=dict(F3=114,F11=122,SPACE=32,ENTER=13,ESCAPE=27,TAB=9,SHIFT=16,UP=38,DOWN=40,LEFT=37,RIGHT=39)
 def key(name,hold):  # a real key press, only ever sent while the game's own window is in front
     u=D.u32; h=D.find_window(pid); vk=VK.get(name) or ord(name)
     front=lambda: u.GetForegroundWindow()==h

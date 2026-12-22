@@ -229,7 +229,7 @@ index ea8516c..876bed3 100644
  inline constexpr bool kVerbose = true;
  #endif
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index a8851e5..d711a19 100644
+index a8851e5..73e8b26 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -267,6 +267,23 @@ DXGI_FORMAT HostFormat(Host h) {
@@ -256,6 +256,19 @@ index a8851e5..d711a19 100644
  uint32_t GuestPitch(uint32_t width) { return (width * 4 + 63) & ~63u; }
  
  uint64_t MemSig(uint32_t data, uint32_t total) {
+@@ -679,9 +696,9 @@ State SpriteStageZero(const State& s) {
+ 
+ // a guest rect scaled to the target and clamped to it
+ RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
+-    float sc = float(t.w) / t.gw;
+-    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sc), 0, t.h),
+-            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sc), 0, t.h)};
++    float sc = float(t.w) / t.gw, sy = float(t.h) / t.gh;
++    return {std::clamp<LONG>(LONG(x0 * sc), 0, t.w), std::clamp<LONG>(LONG(y0 * sy), 0, t.h),
++            std::clamp<LONG>(LONG(x1 * sc), 0, t.w), std::clamp<LONG>(LONG(y1 * sy), 0, t.h)};
+ }
+ 
+ GuestRect ReadGuestRect(uint32_t rects, uint32_t i) {
 @@ -766,17 +783,17 @@ float RenderTargetShift(const State&, const DrawShaders&, float target_scale) {
  }
  
@@ -302,7 +315,7 @@ index 2828eac..6bd8efa 100644
  // shaders and pipeline keys
  DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 1c8b616..12a64e5 100644
+index 1c8b616..4916f8c 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
 @@ -32,6 +32,8 @@
@@ -826,7 +839,25 @@ index 1c8b616..12a64e5 100644
      t.drawn = true;
  }
  
-@@ -1721,12 +1947,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
+@@ -1708,8 +1934,15 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
+     PerfScope perf_clear{g_perf.clear};
+     if (cap_.file) {
+         CapStep(s.rt);
+-        fprintf(cap_.file, "%04u clear rt %08X ds %08X flags %X color %08X z %.3f\n", cap_.i++, s.rt.data, s.zs.data,
+-                flags, color, z);
++        const auto& v = s.viewport;
++        fprintf(cap_.file, "%04u clear rt %08X ds %08X flags %X color %08X z %.3f viewport %d %d %d %d", cap_.i++,
++                s.rt.data, s.zs.data, flags, color, z, int(v.x), int(v.y), int(v.w), int(v.h));
++        for (uint32_t i = 0; rects && i < count; i++) {
++            int32_t r[4];
++            std::memcpy(r, rects + size_t(i) * sizeof(r), sizeof(r));
++            fprintf(cap_.file, " rect %d %d %d %d", r[0], r[1], r[2], r[3]);
++        }
++        fprintf(cap_.file, "\n");
+     }
+     Target* rt = (flags & kClearTarget) ? EnsureTarget(s.rt, false) : nullptr;
+     Target* ds = (flags & (kClearZ | kClearStencil)) ? EnsureTarget(s.zs, true) : nullptr;
+@@ -1721,12 +1954,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
  }
  
  // one Blit per rect: for formats or scales that differ
@@ -843,7 +874,7 @@ index 1c8b616..12a64e5 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1735,7 +1962,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1735,7 +1969,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
          if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
          if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
@@ -852,7 +883,7 @@ index 1c8b616..12a64e5 100644
                            0, 1};
          LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
          LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
-@@ -1747,13 +1974,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1747,13 +1981,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
          Blit(src_t.srv.Get(), uv, {.alpha = true, .taps = taps, .mul = 1 / dst_t.range, .rtv = dst_t.fmt});
      }
@@ -868,7 +899,7 @@ index 1c8b616..12a64e5 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1762,15 +1990,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
+@@ -1762,15 +1997,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
          uint32_t dy = 0;
          if (listed) {
              GuestRect r = ReadGuestRect(l.src_rects, i);
@@ -887,7 +918,7 @@ index 1c8b616..12a64e5 100644
                  dy = ScaleUnsigned(p.y, dst_scale);
              }
          }
-@@ -1804,8 +2032,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+@@ -1804,8 +2039,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
      Target* dst_t = EnsureTarget(dst, false);
      if (!dst_t || src_t == dst_t) return;
      CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points, .kx = src_kx, .ky = src_ky};
@@ -899,7 +930,7 @@ index 1c8b616..12a64e5 100644
          CopyByDraw(*src_t, *dst_t, l);
          return;
      }
-@@ -1910,6 +2139,7 @@ void D3D11Backend::RenderUi() {
+@@ -1910,6 +2146,7 @@ void D3D11Backend::RenderUi() {
  }
  
  void D3D11Backend::DrawFrame(Target* t) {
@@ -907,7 +938,7 @@ index 1c8b616..12a64e5 100644
      float black[4] = {0, 0, 0, 1};
      ctx_->ClearRenderTargetView(bb_rtv_.Get(), black);
      if (hdr_out_ && EnsureOutTargets()) {
-@@ -1978,7 +2208,33 @@ void D3D11Backend::DrawHdr10Frame(Target* t) {
+@@ -1978,7 +2215,33 @@ void D3D11Backend::DrawHdr10Frame(Target* t) {
      ctx_->PSSetShaderResources(0, 2, none);
  }
  
@@ -941,7 +972,7 @@ index 1c8b616..12a64e5 100644
      constexpr uint64_t kSweepEvery = 60;    // presents between sweeps
      constexpr size_t kTexturesKept = 2048;  // no sweep below this many
      constexpr uint64_t kIdleFrames = 600;
-@@ -2019,6 +2275,8 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2019,6 +2282,8 @@ void D3D11Backend::Present(const Surface& front) {
      DrawFrame(t);
      bool vsync = app::Get().vsync;
      auto perf_swap = PerfClock::now();
@@ -950,7 +981,7 @@ index 1c8b616..12a64e5 100644
      swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
      g_perf.swap += PerfMs(perf_swap);
      // a flip model present unbinds the back buffer
-@@ -2037,15 +2295,21 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2037,15 +2302,21 @@ void D3D11Backend::Present(const Surface& front) {
  void D3D11Backend::ApplySettings() {
      if (texturedumper::Update()) pack_textures_.clear();
      float want = app::RenderScale(guest_h_);
@@ -973,7 +1004,7 @@ index 1c8b616..12a64e5 100644
      CopySource out{t.res.Get(), nullptr};
      if (t.w != t.gw || t.h != t.gh || t.fmt != kBgra) {
          out.down = Shrink(t.srv.Get(), t.gw, t.gh, o);
-@@ -2214,6 +2478,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
+@@ -2214,6 +2485,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
  }
  
  void D3D11Backend::CapSave(Target& t, const char* name) {
