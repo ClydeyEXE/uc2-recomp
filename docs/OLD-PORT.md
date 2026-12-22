@@ -97,6 +97,12 @@ them, and the launcher's places apply whether or not other `RECOMP_` variables a
 `RECOMP_GAME_ISO` turns that off, so the scripts and a run by hand get exactly what they set, and then these settings
 are required:
 
+On each play start the previous default log moves to the same name with `.01.txt` appended.
+Older sessions shift through `.19.txt`, keeping 20 including the live log. This includes the relative
+`RECOMP_LOG=play_log.txt` used by Play.cmd. Other explicit log paths and setup's `check_game.txt`
+keep their single-file behavior. RecompLauncher archives also end in `.txt` to stay out of its
+newest-`.log` selection.
+
 - `RECOMP_EXT_VMA=1`: without it the game loops forever walking memory.
 - `RECOMP_AC97_READY=1`: without it `DirectSoundCreate` fails and the game skips D3D device creation.
 - `RECOMP_PB_EXEC=1`: executes the GPU pushbuffer, so frames are actually drawn.

@@ -45,7 +45,7 @@ body:
     id: log
     attributes:
       label: End of the log
-      description: The last 50 lines or so of the newest `game_*.log` in `%LOCALAPPDATA%\uc2-recomp\logs`.
+      description: The last 50 lines or so of `game.log` in `%LOCALAPPDATA%\uc2-recomp\logs`, or of `game.log.01.txt` if you started the game again since.
       render: text
     validations:
       required: true

@@ -51,3 +51,6 @@ port/out/
 port/generated/
 port/assets
 /assets
+# Previous play sessions
+play_log.txt.??.txt
+play_log.log.??.txt
