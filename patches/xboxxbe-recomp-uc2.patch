@@ -1,3 +1,18 @@
+diff --git a/runtime/app/app.h b/runtime/app/app.h
+index 5295a3a..e028c20 100644
+--- a/runtime/app/app.h
++++ b/runtime/app/app.h
+@@ -115,6 +115,10 @@ struct GameInfo {
+     std::vector<std::pair<const char*, const char*>> releases;
+     float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
+     bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
++    // the light HRTF of the title's own DSOUND: the entry by azimuth and elevation, and the entries' taps and delays;
++    // 0 leaves 3D voices with the interaural delay alone
++    uint32_t hrtf_index = 0;
++    uint32_t hrtf_taps = 0;
+ };
+ extern const GameInfo kGame;
+ 
 diff --git a/runtime/app/game_code.cpp b/runtime/app/game_code.cpp
 index a9ad5ad..b13698d 100644
 --- a/runtime/app/game_code.cpp
@@ -861,6 +876,418 @@ index 470aa49..ecdeee8 100644
 +    W32(a[1], R32(slot + 8));
 +    return 1;
 +}
+diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
+index 33ac3ba..6b30abc 100644
+--- a/runtime/xdk/dsound.cpp
++++ b/runtime/xdk/dsound.cpp
+@@ -10,6 +10,9 @@
+ #include <optional>
+ #include <vector>
+ 
++#include <xmmintrin.h>
++
++#include "app/app.h"
+ #include "audio/audio.h"
+ #include "xbe/xbe.h"
+ #include "xdk/dsound.h"
+@@ -217,6 +220,7 @@ constexpr uint32_t kMaxChannels = 8;
+ constexpr uint32_t kLeftEar = kMaxChannels;
+ constexpr uint32_t kRightEar = kMaxChannels + 1;
+ constexpr uint32_t kRows = kMaxChannels + 2;
++constexpr uint32_t kTaps = 32;       // the voice processor's 31 HRTF taps and an unused one
+ constexpr uint32_t kEarLength = 64;  // past the longest interaural delay, 31 samples
+ 
+ // gain of each row on each mix bin
+@@ -248,6 +252,9 @@ struct Voice {
+     float volume = 1, headroom = 1;
+     // DS3DVOICEDATA from the title's own 3D pass (XACT), used instead of the voice's 3D parameters when on
+     bool use_data = false;
++    // a DSBCAPS_MIXIN buffer has no sound of its own: it plays, at its own levels and place, the voices whose output it is
++    bool mixin = false;
++    uint32_t output = 0;
+     uint32_t voice_data[14] = {};
+     uint8_t nbins = 0, bin[8] = {};
+     int32_t bin_mb[32] = {};  // by mix bin
+@@ -257,6 +264,7 @@ struct Voice {
+     float room_rolloff = 0;
+     std::vector<float> curve;  // rolloff
+     bool is3d = false;
++    bool data3d = false;  // made with the caps of a 3D voice, by the library's 3D pass or the title's
+     uint32_t mode = 0;  // DS3DMODE: 1 head relative, 2 disabled
+     float p[3] = {}, min_dist = 1, max_dist = 1e9f;
+     Gains gain = {};  // the last block's gains, the next block ramps from them
+@@ -265,6 +273,10 @@ struct Voice {
+     float itd = 0;
+     float ear[kEarLength] = {};
+     uint32_t ear_pos = 0;
++    // each ear's HRTF taps at the end of the last block, and its delayed samples, written twice so a run is contiguous
++    float taps[2][kTaps] = {};
++    float ear_line[2][kTaps * 2] = {};
++    uint32_t line_pos = 0;
+     // ADPCM block cache: the block read last and the one read before it, a frame between two blocks reads both
+     int64_t block[2] = {-1, -1};
+     uint8_t last = 0;  // decoded[last] holds block[last]
+@@ -421,7 +433,9 @@ Gains SlotGains(const Voice& v) {
+         for (uint32_t s = k * per; s < (k + 1) * per && s < n; s++) {
+             uint32_t b = bin[s];
+             float level = Db(v.bin_mb[b]) * v.volume * v.headroom;
+-            if (image) level = std::ldexp(level, -g_bin_headroom[b]);
++            // a 3D voice's crosstalk bins go by the voice processor's HRTF headroom, which the library sets to 0
++            bool hrtf = (v.is3d || v.data3d) && b >= kCrosstalkFrontLeft && b <= kCrosstalkBackRight;
++            if (image && !hrtf) level = std::ldexp(level, -g_bin_headroom[b]);
+             g.bin[ChannelOfSlot(v, k, s)][b] += level;
+         }
+     }
+@@ -521,7 +535,9 @@ float Attenuation(const Voice& v, float dist) {
+ // DS3DVOICEDATA dwords: mB levels, pitch, I3DL2 levels and degrees
+ constexpr uint32_t kDataDistance = 1;
+ constexpr uint32_t kDataCone = 2;
+-constexpr uint32_t kDataFront = 5;
++constexpr uint32_t kDataFront = 3;
++constexpr uint32_t kDataBack = 4;
++constexpr uint32_t kDataSides = 5;
+ constexpr uint32_t kDataCentre = 6;
+ constexpr uint32_t kDataDirect = 7;
+ constexpr uint32_t kDataRoom = 8;
+@@ -529,16 +545,18 @@ constexpr uint32_t kDataPitch = 9;
+ constexpr uint32_t kDataAzimuth = 10;
+ constexpr uint32_t kDataElevation = 11;
+ 
+-// the title's 3D pass already did distance, cone and the centre share
++// the title's 3D pass already did distance, cone and the centre share; the library adds them up per bin
+ Place DataPlace(const Voice& v) {
++    auto mb = [&](uint32_t i) { return int32_t(v.voice_data[i]); };
+     Place at;
+     at.on = true;
+-    at.att = Db(int32_t(v.voice_data[kDataDistance])) * Db(int32_t(v.voice_data[kDataCone]));
+-    at.front = Db(int32_t(v.voice_data[kDataFront]));
+-    at.centre = Db(int32_t(v.voice_data[kDataCentre]));
++    at.att = Db(std::min(mb(kDataDistance) + mb(kDataCone), 0));
++    at.front = Db(mb(kDataDirect) + mb(kDataFront) + mb(kDataSides));
++    at.back = Db(mb(kDataDirect) + mb(kDataBack));
++    at.centre = Db(mb(kDataDirect) + mb(kDataFront) + mb(kDataCentre));
+     at.azimuth = std::bit_cast<float>(v.voice_data[kDataAzimuth]);
+     at.elevation = std::bit_cast<float>(v.voice_data[kDataElevation]);
+-    at.room = Db(int32_t(v.voice_data[kDataRoom]));
++    at.room = at.att * Db(mb(kDataRoom));
+     return at;
+ }
+ 
+@@ -595,12 +613,35 @@ void SplitEars(Gains& g) {
+     }
+ }
+ 
+-Gains Levels(const Voice& v, const Place& at) {
++// the mix-in buffer the voice also plays into; the title never plays those buffers, they run while they have an input
++const Voice* OutputOf(const Voice& v) {
++    auto it = v.output ? g_voices.find(v.output) : g_voices.end();
++    if (it == g_voices.end() || !it->second.mixin || it->second.paused) return nullptr;
++    return &it->second;
++}
++
++// The voice's share of its output buffer: its channels averaged, at its own level, then the buffer's levels on the
++// buffer's bins. The library sends it there on bin 31, the one bin the voice processor does not halve.
++void AddOutput(const Voice& v, const Place& at, const Voice& out, const Place& out_at, Gains& g) {
++    Gains o = SlotGains(out);
++    for (uint32_t b = 0; b < kBins; b++) o.bin[0][b] *= BinScale(out_at, b);
++    if (out_at.on) SplitEars(o);
++    const float level = v.volume * v.headroom * at.att;
++    const uint32_t channels = std::min<uint32_t>(v.channels, kMaxChannels);
++    for (uint32_t b = 0; b < kBins; b++) {
++        for (uint32_t c = 0; c < channels; c++) g.bin[c][b] += o.bin[0][b] * level / float(channels);
++        g.bin[kLeftEar][b] += o.bin[kLeftEar][b] * level;
++        g.bin[kRightEar][b] += o.bin[kRightEar][b] * level;
++    }
++}
++
++Gains Levels(const Voice& v, const Place& at, const Voice* out, const Place& out_at) {
+     Gains g = SlotGains(v);
+     for (auto& row : g.bin) {
+         for (uint32_t b = 0; b < kBins; b++) row[b] *= BinScale(at, b);
+     }
+     if (at.on && v.channels == 1) SplitEars(g);
++    if (out) AddOutput(v, at, *out, out_at, g);
+     if (!dsp::Loaded()) RouteWithoutImage(v, g);
+     // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
+     for (auto& row : g.bin) {
+@@ -712,24 +753,80 @@ std::optional<Cursor> BufferFrame(Voice& v) {
+     return at;
+ }
+ 
++// the title's HRTF for a direction
++struct Hrtf {
++    bool on = false;
++    float taps[2][kTaps] = {};  // left, right
++    float itd = 0;              // samples, plus delays the left ear
++};
++
++// The entry the library's light HRTF picks: 31 elevations 6 degrees apart by 61 azimuths 3 degrees apart, the azimuth
++// coarser towards the poles. An entry is the far ear's taps, signed bytes, and its delay, then the near ear's.
++Hrtf LightHrtf(float azimuth, float elevation) {
++    constexpr int kElevations = 31, kAzimuths = 61, kEntryBytes = 32;
++    Hrtf h;
++    const uint32_t index = app::kGame.hrtf_index, table = app::kGame.hrtf_taps;
++    if (!index || !table || !(std::fabs(azimuth) <= 180) || !(std::fabs(elevation) <= 90)) return h;
++    int el = int(elevation + (elevation < 0 ? -3.0f : 3.0f)) / 6 * 6;
++    int up = std::abs(el);
++    float a = std::fabs(azimuth);
++    int az = up == 90 ? 0 : up > 60 ? int(a + 6) / 12 * 12 : up > 30 ? int(a + 3) / 6 * 6 : int(a + 1.5f) / 3 * 3;
++    if (audio::IsSurround() && az > 90) az = 180 - az;
++    int row = az / 3 < kAzimuths ? az / 3 : 0;
++    int column = (el + 90) / 6 < kElevations ? (el + 90) / 6 : 0;
++    uint32_t far_ear = table + R16(index + uint32_t(row * kElevations + column) * 2) * uint32_t(kEntryBytes);
++    for (uint32_t ear = 0; ear < 2; ear++) {
++        const int8_t* t = static_cast<const int8_t*>(HostPtr(far_ear + ((ear == 0) == (azimuth >= 0) ? 0 : kEntryBytes)));
++        float sum = 0;
++        for (uint32_t k = 0; k < 31; k++) sum += std::fabs(float(t[k]));
++        for (uint32_t k = 0; k < 31 && sum > 0; k++) h.taps[ear][k] = float(t[k]) / sum;
++    }
++    h.itd = float(*static_cast<const uint8_t*>(HostPtr(far_ear + 31))) * (azimuth < 0 ? -1.0f : 1.0f);
++    h.on = true;
++    return h;
++}
++
++// one ear's filtered sample: x joins its line, taps run over the newest samples
++float FilterEar(Voice& v, uint32_t ear, float x, const float* taps) {
++    float* line = v.ear_line[ear];
++    // newest first: the line is written downwards
++    line[v.line_pos] = line[v.line_pos + kTaps] = x;
++    const float* s = line + v.line_pos;
++    __m128 sum = _mm_setzero_ps();
++    for (uint32_t k = 0; k < kTaps; k += 4) sum = _mm_add_ps(sum, _mm_mul_ps(_mm_loadu_ps(taps + k), _mm_loadu_ps(s + k)));
++    sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
++    return _mm_cvtss_f32(_mm_add_ss(sum, _mm_shuffle_ps(sum, sum, 1)));
++}
++
+ // adds the voice to the bins, frames of kBins interleaved, its levels ramped across the block
+ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+     Place at = Locate(v);
+-    Gains target = Levels(v, at);
+-    float itd = Itd(at.azimuth);
++    const Voice* out = OutputOf(v);
++    Place out_at = out ? Locate(*out) : Place{};
++    Gains target = Levels(v, at, out, out_at);
++    const Place& heard = out_at.on ? out_at : at;
++    const Hrtf hrtf = heard.on ? LightHrtf(heard.azimuth, heard.elevation) : Hrtf{};
++    float itd = hrtf.on ? hrtf.itd : Itd(heard.azimuth);
+     if (!v.has_gain) {
++        std::memcpy(v.taps, hrtf.taps, sizeof(v.taps));
+         v.gain = target;
+         v.itd = itd;
+     }
+     v.has_gain = true;
+     std::vector<Lane> lanes = AudibleLanes(v.gain, target, frames);
+-    bool ears = at.on && v.channels == 1;
++    bool ears = (at.on && v.channels == 1) || out_at.on;
+     float itd_step = (itd - v.itd) / float(frames);
+     uint32_t channels = std::min<uint32_t>(v.channels, kMaxChannels);
+-    uint32_t read = ears ? 1u : 0u;  // the channels a lane plays, a bit each
++    uint32_t read = ears ? (1u << channels) - 1 : 0u;  // the channels a lane plays, a bit each
+     for (const Lane& lane : lanes) {
+         if (lane.row < kMaxChannels) read |= 1u << lane.row;
+     }
++    // the taps move to the new direction's in steps across the block, as the levels do
++    constexpr uint32_t kTapSteps = 8;
++    const uint32_t tap_run = std::max<uint32_t>(frames / kTapSteps, 1);
++    float tap_step[2][kTaps];
++    for (uint32_t ear = 0; ear < 2; ear++)
++        for (uint32_t k = 0; k < kTaps; k++) tap_step[ear][k] = (hrtf.taps[ear][k] - v.taps[ear][k]) / float(kTapSteps);
+     double rate = double(v.freq ? v.freq : v.rate) / audio::kRate;
+     v.block[v.last ^ 1] = -1;  // the title may have rewritten that block's memory since the last mix
+     for (uint32_t i = 0; i < frames; i++) {
+@@ -744,9 +841,19 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+         }
+         if (ears) {
+             v.itd += itd_step;
+-            PushEar(v, row[0]);
++            float mono = 0;
++            for (uint32_t c = 0; c < channels; c++) mono += row[c];
++            PushEar(v, mono / float(channels));
+             row[kLeftEar] = EarAt(v, v.itd);
+             row[kRightEar] = EarAt(v, -v.itd);
++            if (hrtf.on) {
++                if (i % tap_run == 0 && i / tap_run < kTapSteps)
++                    for (uint32_t ear = 0; ear < 2; ear++)
++                        for (uint32_t k = 0; k < kTaps; k++) v.taps[ear][k] += tap_step[ear][k];
++                v.line_pos = (v.line_pos + kTaps - 1) % kTaps;
++                row[kLeftEar] = FilterEar(v, 0, row[kLeftEar], v.taps[0]);
++                row[kRightEar] = FilterEar(v, 1, row[kRightEar], v.taps[1]);
++            }
+         }
+         float* frame = bins + size_t(i) * kBins;
+         for (Lane& lane : lanes) {
+@@ -757,6 +864,36 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+     }
+     v.gain = target;
+     v.itd = itd;
++    std::memcpy(v.taps, hrtf.taps, sizeof(v.taps));
++}
++
++// UC2 diagnostic: with UC_BINS, each mix bin's RMS and peak in dBFS every 5 s, before and after the effects image
++void BinStats(const float* bins, uint32_t frames, int after) {
++    static const bool on = std::getenv("UC_BINS") != nullptr;
++    if (!on) return;
++    static double sum[2][kBins] = {};
++    static float peak[2][kBins] = {};
++    static uint32_t n[2] = {};
++    for (uint32_t i = 0; i < frames; i++) {
++        for (uint32_t b = 0; b < kBins; b++) {
++            float x = bins[size_t(i) * kBins + b];
++            sum[after][b] += double(x) * x;
++            peak[after][b] = std::max(peak[after][b], std::fabs(x));
++        }
++    }
++    n[after] += frames;
++    if (n[after] < audio::kRate * 5) return;
++    std::string line;
++    for (uint32_t b = 0; b < (after ? 6u : kBins); b++) {
++        if (peak[after][b] <= 0) continue;
++        char t[48];
++        std::snprintf(t, sizeof(t), "  %u %.1f/%.1f", b, 10 * std::log10(sum[after][b] / n[after] + 1e-12), 20 * std::log10(peak[after][b]));
++        line += t;
++    }
++    LOGI("bins %s%s", after ? "out" : "in", line.c_str());
++    std::fill(std::begin(sum[after]), std::end(sum[after]), 0.0);
++    std::fill(std::begin(peak[after]), std::end(peak[after]), 0.0f);
++    n[after] = 0;
+ }
+ 
+ void Render(float* out, uint32_t frames) {
+@@ -764,10 +901,12 @@ void Render(float* out, uint32_t frames) {
+     bins.assign(size_t(frames) * kBins, 0.0f);
+     std::lock_guard<std::recursive_mutex> lock(g_lock);
+     for (auto& [obj, v] : g_voices) {
+-        if (v.paused || v.sync || v.stopped || (!v.stream && !v.playing)) continue;
++        if (v.mixin || v.paused || v.sync || v.stopped || (!v.stream && !v.playing)) continue;
+         MixVoice(v, bins.data(), frames);
+     }
++    BinStats(bins.data(), frames, 0);
+     if (dsp::Loaded()) dsp::Run(bins.data(), frames);
++    BinStats(bins.data(), frames, 1);
+     // the speaker bins in their order, the output folds them for the device
+     static_assert(kFrontLeft == 0 && kBackRight + 1 == audio::kChannels);
+     for (uint32_t i = 0; i < frames; i++) {
+@@ -818,8 +957,16 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+ 
+ // DSMIXBINS: the voice's bins and their volumes
+ void SetBins(Voice& v, uint32_t mixbins) {
+-    v.nbins = 0;  // none listed: front left and right
+-    if (!mixbins) return;
++    v.nbins = 0;  // none listed: front left and right, a 3D voice the crosstalk bins and the I3DL2 send
++    if (!mixbins) {
++        static const uint8_t k3dBins[5] = {kCrosstalkFrontLeft, kCrosstalkBackLeft, kCrosstalkFrontRight, kCrosstalkBackRight, kI3dl2};
++        if (!v.data3d) return;
++        for (uint8_t b : k3dBins) {
++            v.bin[v.nbins++] = b;
++            v.bin_mb[b] = 0;
++        }
++        return;
++    }
+     uint32_t n = std::min<uint32_t>(R32(mixbins), 8), pairs = R32(mixbins + 4);
+     for (uint32_t i = 0; i < n; i++) {
+         v.bin[i] = R32(pairs + i * 8) & 31;
+@@ -908,6 +1055,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
+     v.obj = obj;
+     uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
+     ReadFormat(v, R32(desc + 12));
++    v.data3d = flags & 0x200010;
++    v.mixin = flags & 0x2000;  // DSBCAPS_MIXIN
+     SetBinsArg(v, R32(desc + 16));
+     v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
+     v.headroom = DefaultHeadroom(flags);
+@@ -1374,7 +1523,11 @@ BUFFER(SetRolloffCurve, 4) {
+     for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.curve.push_back(F32(R32(a[1] + i * 4)));
+     return 0;
+ }
+-BUFFER(SetOutputBuffer, 2) { return 0; }  // the voice keeps its own mix bins
++// the buffer the voice also plays into, 0 for none; the voice keeps its own mix bins
++BUFFER(SetOutputBuffer, 2) {
++    v.output = a[1];
++    return 0;
++}
+ BUFFER(AddRef, 1) { return uint32_t(++v.refs); }
+ BUFFER(GetVoiceProperties, 2) {
+     WriteVoiceProps(v, a[1]);
+@@ -1419,6 +1572,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
+     ReadFormat(v, R32(desc + 8));
+     v.callback = R32(desc + 12);
+     v.context = R32(desc + 16);
++    v.data3d = flags & 0x200010;
+     SetBinsArg(v, R32(desc + 20));
+     v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
+     v.headroom = DefaultHeadroom(flags);
+@@ -1536,7 +1690,10 @@ STREAM(SetFrequency, 2) {
+     return 0;
+ }
+ STREAM(SetFilter, 2) { return 0; }
+-STREAM(SetOutputBuffer, 2) { return 0; }  // the voice keeps its own mix bins
++STREAM(SetOutputBuffer, 2) {
++    v.output = a[1];
++    return 0;
++}
+ STREAM(GetVoiceProperties, 2) {
+     WriteVoiceProps(v, a[1]);
+     return 0;
+diff --git a/runtime/xdk/dsp_image.cpp b/runtime/xdk/dsp_image.cpp
+index 3530a22..a5680fe 100644
+--- a/runtime/xdk/dsp_image.cpp
++++ b/runtime/xdk/dsp_image.cpp
+@@ -323,11 +323,26 @@ struct Biquad {
+     }
+ };
+ 
++// UC2: a 120 Hz high-pass (second order Butterworth at 48 kHz) on the reverb's input. Its tail turns the low end of
++// engines and ambience into a steady hum, 40 to 60 Hz some 15 dB over the direct sound.
++struct RumbleCut {
++    float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
++    float Run(float x) {
++        static const float k = std::tan(3.14159265f * 120.0f / 48000.0f), n = 1 / (1 + 1.41421356f * k + k * k);
++        float y = n * (x - 2 * x1 + x2) - 2 * (k * k - 1) * n * y1 - (1 - 1.41421356f * k + k * k) * n * y2 + 1e-20f;
++        x2 = x1;
++        x1 = x;
++        y2 = y1;
++        return y1 = y;
++    }
++};
++
+ struct Effect {
+     Kind kind = Kind::None;
+     uint32_t state = 0;  // guest address of its state words
+     Crosstalk crosstalk[2];  // its two pairs
+     std::optional<Reverb> reverb;
++    RumbleCut rumble;
+     Biquad biquad;
+ };
+ 
+@@ -395,7 +410,9 @@ void RunFilter(Effect& e, uint32_t n) {
+ void RunReverb(Effect& e, uint32_t n) {
+     Buffer* out[4];
+     for (uint32_t k = 0; k < 4; k++) out[k] = &Pointer(e, 2 + k);
+-    e.reverb->Run(Pointer(e, 0), out, n);
++    Buffer in = Pointer(e, 0);
++    for (uint32_t i = 0; i < n; i++) in[i] = e.rumble.Run(in[i]);
++    e.reverb->Run(in, out, n);
+ }
+ 
+ // two pairs: inputs 0, 1 and 2, 3, outputs 4, 5 and 6, 7
+@@ -404,6 +421,17 @@ void RunCrosstalk(Effect& e, uint32_t n) {
+     for (uint32_t p = 0; p < 2; p++) {
+         const Buffer* in[2] = {&Pointer(e, p * 2), &Pointer(e, p * 2 + 1)};
+         Buffer* out[2] = {&Pointer(e, 4 + p * 2), &Pointer(e, 4 + p * 2 + 1)};
++        // UC2: the canceller is for a console's two speakers across a room; on headphones and desk speakers it only
++        // piles up the low end both sides share, so the ears go out as they are
++        static const bool cancel = std::getenv("UC_CROSSTALK") != nullptr;
++        if (!cancel) {
++            for (uint32_t i = 0; i < n; i++) {
++                float l = (*in[0])[i], r = (*in[1])[i];
++                (*out[0])[i] = Limit((*out[0])[i] + l);
++                (*out[1])[i] = Limit((*out[1])[i] + r);
++            }
++            continue;
++        }
+         e.crosstalk[p].Run(in, out, n, cross);
+     }
+ }
 diff --git a/tools/recomp/analysis.cpp b/tools/recomp/analysis.cpp
 index 58d0a8b..920e001 100644
 --- a/tools/recomp/analysis.cpp

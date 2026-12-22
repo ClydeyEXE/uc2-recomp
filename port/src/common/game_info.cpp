@@ -61,4 +61,6 @@ const app::GameInfo app::kGame = {
     .ui = nullptr,
     .pad = ScriptedPad,
     .rumble = nullptr,
+    .hrtf_index = 0x311D40,
+    .hrtf_taps = 0x300780,
 };
