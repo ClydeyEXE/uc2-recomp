@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #define WIN32_LEAN_AND_MEAN
@@ -7,17 +8,21 @@
 #include "app/app.h"
 #include "core/input.h"
 
-// UC_PAD: a file whose first word holds the buttons in hex (the pad's own bits, face buttons A B X Y from 0x100)
+// UC_PAD: a file with the buttons in hex (the pad's own bits, face buttons A B X Y from 0x100), then optionally the
+// sticks' lx ly rx ry
 static void ScriptedPad(int port, input::Pad& pad) {
     static const char* path = std::getenv("UC_PAD");
     if (!path || port != 0) return;
     static ULONGLONG read = 0;
     static unsigned held = 0;
+    static int stick[4] = {};
     if (GetTickCount64() - read > 30) {
         read = GetTickCount64();
         if (FILE* f = std::fopen(path, "r")) {
             unsigned v = 0;
-            held = std::fscanf(f, "%x", &v) == 1 ? v : 0;
+            int a[4] = {};
+            held = std::fscanf(f, "%x %d %d %d %d", &v, &a[0], &a[1], &a[2], &a[3]) >= 1 ? v : 0;
+            std::copy(a, a + 4, stick);
             std::fclose(f);
         }
     }
@@ -30,6 +35,10 @@ static void ScriptedPad(int port, input::Pad& pad) {
     pad = {};
     pad.connected = true;
     pad.buttons = uint16_t(buttons & 0xFF);
+    pad.lx = int16_t(stick[0]);
+    pad.ly = int16_t(stick[1]);
+    pad.rx = int16_t(stick[2]);
+    pad.ry = int16_t(stick[3]);
     for (int i = 0; i < 8; i++) pad.analog[i] = buttons >> (8 + i) & 1 ? 255 : 0;
 }
 

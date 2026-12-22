@@ -95,10 +95,18 @@ index 2828eac..080e443 100644
  uint32_t SimpleState(const State& s, uint32_t method);
  TexKind TextureKind(const TextureDesc& d);
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 1c8b616..e59cb80 100644
+index 1c8b616..726eab7 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
-@@ -810,6 +810,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -393,6 +393,7 @@ private:
+ 
+     // vertices and indices in one ring, constants per draw
+     ComPtr<ID3D11Buffer> ring_;
++    bool stream_apart_ = false;  // this draw is too big for the ring
+     UINT ring_pos_ = kRingBytes;  // the first write discards
+     ComPtr<ID3D11Buffer> vsc_cb_;
+     ComPtr<ID3D11Buffer> dc_cb_;
+@@ -810,6 +811,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
      g_perf.targets++;
      t.data = data;
      t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
@@ -109,7 +117,7 @@ index 1c8b616..e59cb80 100644
      t.epoch = DirtyEpoch(data);
      t.sig = MemSig(data, t.bytes);
      auto& ref = targets_[key] = std::move(t);
-@@ -876,6 +880,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
+@@ -876,6 +881,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
  // CPU pixels of a color surface into its host target, scaled
  void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
      g_perf.rtups++;
@@ -117,7 +125,111 @@ index 1c8b616..e59cb80 100644
      TextureDesc d;
      if (!Describe(s.header, d) || Format(d.format).depth) return;
      std::vector<uint8_t> px;
-@@ -1553,6 +1558,46 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1443,7 +1449,7 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
+ // size bytes of p into the ring at the returned offset, or into a buffer of their own when they don't fit it
+ UINT D3D11Backend::Stream(const void* p, UINT size, UINT align, ComPtr<ID3D11Buffer>& buf) {
+     g_perf.upload += size;
+-    if (size > kRingBytes) {
++    if (stream_apart_ || size > kRingBytes) {
+         g_perf.overflow++;
+         D3D11_BUFFER_DESC bd{size, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, 0, 0, 0};
+         D3D11_SUBRESOURCE_DATA init{p, 0, 0};
+@@ -1470,6 +1476,13 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+     ID3D11Buffer* raw[16];
+     UINT strides[16];
+     UINT offsets[16];
++    // The whole draw goes into one pass of the ring: a wrap discards the ring, and with it the vertices this same draw
++    // has already written (the mesh is then missing for a frame).
++    const UINT index_bytes = a.index_count * (a.index16 ? 2 : 4);
++    uint64_t need = uint64_t(index_bytes) + 4;
++    for (uint32_t i = 0; i < a.buffer_count; i++) need += uint64_t(a.buffers[i].bytes) + 16;
++    stream_apart_ = need > kRingBytes;  // too big for the ring together: each gets a buffer of its own
++    if (!stream_apart_ && ring_pos_ + need > kRingBytes) ring_pos_ = kRingBytes;
+     for (uint32_t i = 0; i < a.buffer_count; i++) {
+         const VertexBuffer& b = a.buffers[i];
+         offsets[i] = Stream(b.src, b.bytes, 16, bufs[i]);
+@@ -1483,12 +1496,65 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+         return;
+     }
+     ComPtr<ID3D11Buffer> ib;
+-    UINT ibytes = a.index_count * (a.index16 ? 2 : 4);
+-    UINT at = Stream(a.index_src, ibytes, 4, ib);
++    UINT at = Stream(a.index_src, index_bytes, 4, ib);
+     ctx_->IASetIndexBuffer(ib.Get(), a.index16 ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, at);
+     ctx_->DrawIndexed(a.index_count, 0, a.base_vertex);
+ }
+ 
++static FILE* g_burst_draws = nullptr;  // UC2 diagnostic: the draws of a burst's frames, one line each
++// UC2 diagnostic: with UC_BURST=<folder>, a file named go there copies the next 120 presented frames on the GPU and
++// writes them to frames.raw once all are taken, so the capture does not hold the render thread up in between
++static void BurstCapture(ID3D11Device* dev, ID3D11DeviceContext* ctx, IDXGISwapChain1* swap) {
++    static const char* dir = std::getenv("UC_BURST");
++    if (!dir) return;
++    constexpr size_t kFrames = 120;
++    static std::vector<ComPtr<ID3D11Texture2D>> shots;
++    static size_t taken = kFrames;
++    const std::filesystem::path go = std::filesystem::path(dir) / "go";
++    std::error_code ec;
++    if (taken == kFrames && !std::filesystem::exists(go, ec)) return;
++    ComPtr<ID3D11Texture2D> bb;
++    if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&bb)))) return;
++    D3D11_TEXTURE2D_DESC td;
++    bb->GetDesc(&td);
++    if (taken == kFrames) {
++        std::filesystem::remove(go, ec);
++        taken = 0;
++        g_burst_draws = std::fopen((std::filesystem::path(dir) / "draws.txt").string().c_str(), "w");
++        D3D11_TEXTURE2D_DESC sd = td;
++        sd.Usage = D3D11_USAGE_STAGING;
++        sd.BindFlags = 0;
++        sd.MiscFlags = 0;
++        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
++        shots.assign(kFrames, nullptr);
++        for (auto& t : shots) {
++            if (FAILED(dev->CreateTexture2D(&sd, nullptr, &t))) {
++                taken = kFrames;
++                shots.clear();
++                return;
++            }
++        }
++    }
++    ctx->CopyResource(shots[taken++].Get(), bb.Get());
++    if (g_burst_draws) std::fprintf(g_burst_draws, "= %zu\n", taken);
++    if (taken < kFrames) return;
++    if (g_burst_draws) std::fclose(g_burst_draws);
++    g_burst_draws = nullptr;
++    FILE* f = std::fopen((std::filesystem::path(dir) / "frames.tmp").string().c_str(), "wb");
++    if (!f) return;
++    uint32_t head[4] = {td.Width, td.Height, uint32_t(td.Format), uint32_t(kFrames)};
++    std::fwrite(head, 4, 4, f);
++    for (auto& t : shots) {
++        D3D11_MAPPED_SUBRESOURCE m;
++        if (FAILED(ctx->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) break;
++        for (UINT y = 0; y < td.Height; y++) std::fwrite(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch, 4, td.Width, f);
++        ctx->Unmap(t.Get(), 0);
++    }
++    std::fclose(f);
++    shots.clear();
++    std::filesystem::rename(std::filesystem::path(dir) / "frames.tmp", std::filesystem::path(dir) / "frames.raw", ec);
++}
++
+ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
+     if (SpriteOnStage3(s, prim)) {
+         Draw(SpriteStageZero(s), prim, start, count, indices);
+@@ -1548,11 +1614,59 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+     }
+     SetTextureViewsAndSamplers(s, a, stages);
+     SetViewportScissor(s, size.w);
++    if (g_burst_draws) {
++        uint64_t hv = 0;
++        for (uint32_t i = 0; i < a.buffer_count; i++) hv = Hash(a.buffers[i].src, a.buffers[i].bytes, hv);
++        std::fprintf(g_burst_draws, "rt %08X p%u n%u vs %08X vb %08X verts %u hv %08X hc %08X ps %08X blend %u %X %X z %u %u tex %08X %08X\n",
++                     s.rt.data, prim, count, s.vs_handle, s.streams[0].vb ? kernel::R32(s.streams[0].vb + 4) : 0, a.vertex_count,
++                     uint32_t(hv), uint32_t(Hash(&s.vsc, sizeof(s.vsc))), uint32_t(sh.ph), k.blend, k.src, k.dst, k.zen, k.zwrite,
++                     s.textures[0] ? kernel::R32(s.textures[0] + 4) : 0, s.textures[1] ? kernel::R32(s.textures[1] + 4) : 0);
++    }
+ 
+     // geometry, counted while the title runs a visibility test
      uint32_t query = BeginCountedDraw(s);
      DrawGeometry(a);
      EndCountedDraw(query);
@@ -164,11 +276,12 @@ index 1c8b616..e59cb80 100644
  }
  
  void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
-@@ -2019,6 +2064,7 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2019,6 +2133,8 @@ void D3D11Backend::Present(const Surface& front) {
      DrawFrame(t);
      bool vsync = app::Get().vsync;
      auto perf_swap = PerfClock::now();
 +    PresentMark();
++    BurstCapture(dev_.Get(), ctx_.Get(), swap_.Get());
      swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
      g_perf.swap += PerfMs(perf_swap);
      // a flip model present unbinds the back buffer
