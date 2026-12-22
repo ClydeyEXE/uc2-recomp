@@ -207,9 +207,11 @@ std::vector<Row> ControlRows() {
                     .set = [](int i) { Opt().mouse_sensitivity = float(i + 1) * 0.05f; },
                     .original = 19});
     rows.push_back(Switch("INVERT MOUSE", "PUSHING THE MOUSE AWAY LOOKS DOWN", &Opt().invert_mouse, false));
+    rows.push_back(Switch("DOUBLE TAP DODGE", "A MOVEMENT KEY PRESSED TWICE DODGES THAT WAY", &Opt().double_tap_dodge, true));
     rows.push_back(Switch("VIBRATION", "THE CONTROLLER'S RUMBLE", &Opt().vibration, true));
     rows.push_back({.name = "MOVEMENT KEYS", .hint = "KEYS FOR MOVING, JUMPING AND THE VIEW", .opens = Page::MoveKeys});
-    rows.push_back({.name = "COMBAT KEYS", .hint = "KEYS FOR WEAPONS AND COMBOS", .opens = Page::CombatKeys});
+    rows.push_back({.name = "COMBAT KEYS", .hint = "KEYS FOR ATTACKS, POWERS AND TAUNTS", .opens = Page::CombatKeys});
+    rows.push_back({.name = "WEAPON KEYS", .hint = "KEYS FOR CHANGING WEAPONS", .opens = Page::WeaponKeys});
     rows.push_back({.name = "OTHER KEYS", .hint = "KEYS FOR MENUS, SCORES AND THE D-PAD", .opens = Page::OtherKeys});
     return rows;
 }
@@ -234,7 +236,8 @@ std::vector<Row> KeyRows(std::initializer_list<const char*> ids) {
                                         for (const char* wheel : {"WHEEL UP,WHEEL DOWN", "WHEEL DOWN,WHEEL UP"})
                                             if (size_t at = list.find(wheel); at != list.npos)
                                                 list.replace(at, 19, "WHEEL");
-                                        for (size_t at; (at = list.find(',')) != list.npos;) list.replace(at, 1, " / ");
+                                        for (size_t at; (at = list.find(',')) != list.npos;) list.replace(at, 1, "/");
+                                        if (size_t at = list.find("WHEEL DOWN"); at != list.npos) list.replace(at, 10, "WHEEL DN");
                                         return Values{list.empty() ? "NONE" : list};
                                     },
                                 .get = [] { return 0; },
@@ -253,6 +256,7 @@ const char* Title(Page page) {
         case Page::Game: return "GAME";
         case Page::MoveKeys: return "MOVEMENT KEYS";
         case Page::CombatKeys: return "COMBAT KEYS";
+        case Page::WeaponKeys: return "WEAPON KEYS";
         case Page::OtherKeys: return "OTHER KEYS";
         default: return "";
     }
@@ -276,8 +280,10 @@ std::vector<Row> Rows(Page page) {
                     Numbers("MENU ANIMATIONS", "HOW FAST THE MENUS SLIDE AND FADE", &Opt().menu_animations,
                             {{0, "NORMAL"}, {1, "FAST"}, {2, "OFF"}}, 0)};
         case Page::MoveKeys:
-            return KeyRows({"move_forward", "move_back", "strafe_left", "strafe_right", "jump", "lock_on", "camera"});
-        case Page::CombatKeys: return KeyRows({"fire", "alt_fire", "next_weapon", "melee", "combo", "taunt"});
+            return KeyRows({"move_forward", "move_back", "strafe_left", "strafe_right", "jump", "camera"});
+        case Page::CombatKeys: return KeyRows({"fire", "alt_fire", "melee", "combo", "lock_on", "taunt"});
+        case Page::WeaponKeys:
+            return KeyRows({"next_weapon", "weapon_1", "weapon_2", "weapon_3", "weapon_back", "weapon_on"});
         case Page::OtherKeys:
             return KeyRows({"scores", "pause", "dpad_up", "dpad_down", "dpad_left", "dpad_right"});
         default: return {};

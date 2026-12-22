@@ -22,6 +22,7 @@ struct Options {
     uint32_t menu_animations = 0;  // 0 the game's own, 1 fast, 2 none
     float mouse_sensitivity = 1.0f;
     bool invert_mouse = false;
+    bool double_tap_dodge = true;
     bool vibration = true;
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default
 };

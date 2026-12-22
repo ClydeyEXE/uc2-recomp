@@ -57,13 +57,16 @@ take the mouse, and the button symbols in the game change to your keys:
 | Move | W A S D |
 | Look, fire, alt fire or shield | Mouse, left button, right button |
 | Jump | Space |
-| Change weapon | E or the wheel |
-| Melee | Q |
-| Combo menu | F |
+| Dodge | A move key twice, or Space while moving |
+| Pistols, energy, explosive weapon | 1, 2, 3, or the wheel |
+| Change weapon, pick up a weapon | E |
+| Melee | Q or mouse button 4 |
+| Power menu | F or mouse button 5, then 1 to 6 (hold it to keep the menu open) |
+| Finish a stunned enemy | F, E, then the keys shown: W A S D, Space and the mouse buttons |
 | Lock on | Middle button or Shift |
 | First or third person | V |
-| Use or taunt | T |
-| Scoreboard | Tab |
+| Taunt menu | T, then the wheel and T |
+| Scoreboard | Hold Tab |
 | Pause | Esc |
 
 All of them can be changed in **Recomp Settings > Controls**. **F11** or **Alt+Enter** switches between a window and the
@@ -74,7 +77,7 @@ whole screen.
 |---|---|
 | Display | Monitor, display mode, resolution, aspect ratio (up to 21:9), vertical sync, NVIDIA Reflex (on cards that have it), frame limit, FPS counter |
 | Graphics | Presets, render resolution, brightness with a picture to set it by, field of view, anti-aliasing, texture filtering, color blind modes |
-| Controls | Mouse sensitivity, invert mouse, vibration, key bindings |
+| Controls | Mouse sensitivity, invert mouse, double tap to dodge, vibration, key bindings |
 | Game | Skip intros, menu animations (normal, fast or off) |
 
 With a G-Sync or FreeSync display, leave vertical sync off and set the frame limit to Match Monitor.

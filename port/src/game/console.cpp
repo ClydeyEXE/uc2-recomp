@@ -54,6 +54,7 @@ static void GoToFoe(X86Context& ctx, const char* text) {
     uc::ue::Call(ctx, player, "ClientSetLocation", &to, sizeof(to));
     uc::ue::Set(foe, "GroundSpeed", 0.0f);
     uc::ue::Set(foe, "Health", 9999);
+    uc::ue::Set(pawn, "Health", 9999);
 }
 
 void uc::ConsoleTick(X86Context& ctx) {
@@ -79,6 +80,11 @@ void uc::ConsoleTick(X86Context& ctx) {
             uint32_t pawn = uc::ue::Get<uint32_t>(uc::ue::LocalPlayer(), "Pawn");
             uc::ue::Set(pawn, (std::string(kind) + "Amount").c_str(), uc::ue::Get<float>(pawn, (std::string("Max") + kind).c_str()));
         }
+    else if (uint32_t pawn = uc::ue::Get<uint32_t>(uc::ue::LocalPlayer(), "Pawn"); command.starts_with("power"))
+        // as often as asked: "power 2"
+        uc::ue::Set(pawn, "Adrenaline", 100.0f), uc::ue::Set(pawn, "Health", 9999);
+    else if (command == "stun")  // locking on stuns
+        uc::ue::SetBool(uc::ue::LocalPlayer(), "bStunLockedEnemyCheat", true);
     else if (command.starts_with("foe "))
         GoToFoe(ctx, command.c_str() + 4);
     else if (command.starts_with("node "))

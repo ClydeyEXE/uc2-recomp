@@ -21,14 +21,14 @@ if c=="start":
     if busy() or "ucc2_recomp" in subprocess.run(["tasklist"],capture_output=True,text=True).stdout: sys.exit("a game is running")
     os.makedirs(L,exist_ok=True); [os.remove(L+f) for f in os.listdir(L) if f.endswith(".png")]
     g=lambda n,d="": sys.argv[sys.argv.index(n)+1] if n in sys.argv else d
-    env=dict(os.environ,UC_PAD=L+"pad.txt",UC_POINTER=L+"pointer.txt",UC_FRAMES=L+"frames.bin",UC_LOG="1",XBE_PERF="1",UC_BURST=L)
+    env=dict(os.environ,UC_PAD=L+"pad.txt",UC_POINTER=L+"pointer.txt",UC_FRAMES=L+"frames.bin",UC_LOG="1",XBE_PERF="1",UC_BURST=L,UC_KEYS=L+"keys.txt")
     if "--url" in sys.argv: env.update(UC_CMDLINE=g("--url"),UC_SPAWN="1")
     for p in g("--env").split(";"):
         if "=" in p: k,v=p.split("=",1); env[k]=v
-    open(L+"pad.txt","w").write("0"); open(L+"pointer.txt","w").write("-1 -1 0"); open(L+"clicks","w").write("0")
+    open(L+"pad.txt","w").write("0"); open(L+"pointer.txt","w").write("-1 -1 0"); open(L+"clicks","w").write("0"); open(L+"keys.txt","w").close()
     p=subprocess.Popen([X+"ucc2_recomp.exe"],cwd=X,env=env,stdout=open(L+"out.txt","w"),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,creationflags=0x208)
     # the watchdog ends it whatever happens
-    subprocess.Popen([sys.executable,"-I","-c","import time,subprocess\nt=time.time()\nwhile time.time()-t<%s:\n time.sleep(2)\n if '%d' not in subprocess.run(['tasklist','/FI','PID eq %d'],capture_output=True,text=True).stdout: break\nelse: subprocess.run(['taskkill','/F','/PID','%d'])"%(g("--secs","600"),p.pid,p.pid,p.pid)],creationflags=0x208,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.Popen([sys.executable,"-I","-c","import time,subprocess\nt=time.time()\nwhile time.time()-t<%s:\n time.sleep(2)\n if '%d' not in subprocess.run(['tasklist','/FI','PID eq %d'],capture_output=True,text=True,creationflags=0x08000000).stdout: break\nelse: subprocess.run(['taskkill','/F','/PID','%d'],creationflags=0x08000000)"%(g("--secs","600"),p.pid,p.pid,p.pid)],creationflags=0x208,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     open(L+"pid","w").write(str(p.pid)); print("pid",p.pid); sys.exit()
 pid=int(open(L+"pid").read())
 if c=="stop": subprocess.run(["taskkill","/F","/PID",str(pid)],capture_output=True); sys.exit()
@@ -43,6 +43,8 @@ for t in sys.argv[2].split():
     if t.startswith("AT/") or t.startswith("CLICK/"):  # the scripted pointer (UC_POINTER), in the menus' 640x480 of a 16:9 window
         n,x,y=t.split("/"); clicks+=n=="CLICK"; W=480*16/9
         open(L+"pointer.txt","w").write("%f %f %d"%((float(x)+(W-640)/2)/W,float(y)/480,clicks)); open(L+"clicks","w").write(str(clicks)); time.sleep(.3); continue
+    if t.startswith("K/"):  # the scripted keyboard (UC_KEYS): K/F, K/W+Space:1, K/Wheel_Up
+        n,_,hold=t[2:].partition(":"); pad(n.replace("+",",").replace("_"," "),"keys.txt"); time.sleep(float(hold or .12)); pad("","keys.txt"); time.sleep(.2); continue
     if t.startswith("KEY/"): n,_,hold=t[4:].partition(":"); key(n,float(hold or .12)); continue
     f="pad.txt"
     if t.startswith("2/"): f="pad2.txt"; t=t[2:]  # the second player's, UC_PAD2

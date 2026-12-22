@@ -24,7 +24,7 @@ using uc::ue::Invoke;
 using uc::ue::ScriptCall;
 
 constexpr const char *kHost = "UCMenu.UC2Settings_Gameplay", *kHostClass = "UC2Settings_Gameplay";
-constexpr float kWider = 1.25f;
+constexpr float kWider = 1.25f, kKeyCaption = 0.48f;  // two keys need more of the row than its name
 constexpr uint32_t kButtonA = 4;  // XC_A
 
 struct Line {
@@ -46,6 +46,16 @@ int g_binding = -1;  // the line waiting for a key, of g_binding_page
 uint32_t g_binding_page = 0;
 bool g_released = false;
 ULONGLONG g_binding_until = 0;
+
+// a page's line with the Xbox Live account goes: the service has closed, and it could only say that signing in failed
+void NoAccount(uint32_t page) {
+    uint32_t header = uc::ue::IsA(page, "UC2PageBase") ? Get<uint32_t>(page, "frm_Header") : 0;
+    if (!header) return;
+    for (const char* name : {"lbl_GamerTagCaption", "lbl_GamerTag"}) {
+        uint32_t label = Get<uint32_t>(header, name), at = label ? uc::ue::Offset(label, "Caption") : 0;
+        if (at) W32(label + at + 4, 0);  // the string's length
+    }
+}
 
 Open* Ours(uint32_t page) {
     auto it = g_pages.find(page);
@@ -122,6 +132,7 @@ void InitOptions(ScriptCall& call) {
             line.widget = uc::ue::Clone(call.ctx, option, call.frame);
             if (!line.widget) continue;
             uc::ue::Set(line.widget, "WinWidth", Get<float>(option, "WinWidth") * kWider);  // room for longer values
+            if (row.key >= 0) uc::ue::Set(line.widget, "CaptionWidth", kKeyCaption);
             uc::ue::Set<uint8_t>(line.widget, "ItemAlignment", 0);  // the values start in one column
             uc::ue::SetBool(line.widget, "bAlignArrows", false);
             for (const char* arrow : {"img_Prev", "img_Next"}) {
@@ -291,6 +302,10 @@ const bool g_hooked = [] {
     Hook("UC2Settings_Gameplay", "InternalOnChange", InternalOnChange);
     Hook("UC2Settings_Gameplay", "ValueChange", ValueChange);
     Hook("UC2PageBase", "CloseComplete", CloseComplete);
+    Hook("UC2PageBase", "SetGamerTag", [](ScriptCall& call) {
+        call.Original();
+        NoAccount(call.object);
+    });
     Hook("UC2PageBase", "AClicked", AClicked);
     Hook("UC2PageBase", "InternalOnXControllerEvent", Controller);
     return true;
@@ -298,7 +313,9 @@ const bool g_hooked = [] {
 
 }  // namespace
 
-void uc::MenuTick(X86Context& ctx) {
+void uc::MenuTick(X86Context& ctx, uint32_t viewport) {
+    uint32_t controller = Get<uint32_t>(viewport, "GUIController");
+    if (uint32_t page = controller ? Get<uint32_t>(controller, "ActivePage") : 0) NoAccount(page);  // the first page is made before its script is taken over
     for (auto& [page, o] : g_pages) {  // the brightness row's reference picture
         if (o.page != Page::Graphics || Get<uint8_t>(page, "MenuState") != 2 || !Ours(page)) continue;
         for (const Line& l : o.lines)

@@ -6,7 +6,7 @@
 // the Recomp Settings page, as data: what each row is called, the values it steps through and how it is read and set
 namespace uc::settings {
 
-enum class Page { Hub, Display, Graphics, Controls, Game, MoveKeys, CombatKeys, OtherKeys, Count };
+enum class Page { Hub, Display, Graphics, Controls, Game, MoveKeys, CombatKeys, WeaponKeys, OtherKeys, Count };
 
 inline constexpr const char* kBrightness = "BRIGHTNESS";  // the row a reference picture is shown for
 

@@ -349,6 +349,27 @@ X86_FUNC(sub_00247AA0) {
     float& seconds = *uc::ue::At<float>(controller + at);
     float own = seconds;
     seconds = own * kFaster[setting];
-    __imp__sub_00247AA0(ctx, base);
+    if (setting < 2) {
+        __imp__sub_00247AA0(ctx, base);
+        seconds = own;
+        return;
+    }
+    // off: a call ends one step of what is queued, and the first is often the place it starts from, like the dot of the
+    // hint line beyond the screen's right edge. All of it before the component is drawn
+    auto queued = [&] {
+        uint32_t n = 0;
+        for (const char* list : {"MotionFrame", "SizeFrame", "ColorFrame"})
+            if (uint32_t o = uc::ue::Offset(component, list)) n += R32(component + o + 4);
+        return n;
+    };
+    uint32_t esp = ctx.esp, back = R32(esp), argument = R32(esp + 4);
+    for (uint32_t left = queued(), i = 0; i < 16; i++) {
+        ctx.esp = esp, ctx.ecx = component;
+        W32(esp, back), W32(esp + 4, argument);
+        __imp__sub_00247AA0(ctx, base);
+        uint32_t now = queued();
+        if (!now || now == left || Get<uint8_t>(component, "LoopAnimation")) break;
+        left = now;
+    }
     seconds = own;
 }

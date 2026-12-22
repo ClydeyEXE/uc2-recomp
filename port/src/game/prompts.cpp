@@ -74,8 +74,26 @@ std::string First(const std::string& id, bool menu) {
     return "-";
 }
 
-std::string Label(const Symbol& s, bool menu) {
+// what is on the screen where a symbol's keys depend on it: the first four are a match's, as keys::Showing
+enum State { kPlay, kUpper, kLower, kTaunts, kMenu, kStates };
+State Now() { return MenuShown() ? kMenu : keys::Finishing() ? kPlay : State(keys::NowShowing()); }
+
+std::string Label(const Symbol& s, State state) {
+    bool menu = state == kMenu;
     if (menu && s.menu) return s.menu;
+    if (state == kUpper || state == kLower)  // the open power menu's lit row
+        for (int i = 0; i < 3; i++)
+            if (s.letter == "lAr"[i]) return std::string(1, char('1' + i + (state == kLower ? 3 : 0)));
+    if (state == kTaunts) {
+        if (s.letter == '7') return "Wheel Up";
+        if (s.letter == '3') return "Wheel Down";
+        if (s.letter == '5') return First("taunt", false);
+    } else if (!menu) {  // a finishing move asks for directions, and takes the stick's as well as the d-pad's
+        constexpr std::pair<char, const char*> kWays[] = {
+            {'7', "move_forward"}, {'3', "move_back"}, {'1', "strafe_left"}, {'5', "strafe_right"}};
+        for (auto [letter, action] : kWays)
+            if (s.letter == letter) return First(action, false);
+    }
     if (!std::strcmp(s.action, "*look")) return "Mouse";
     if (std::strcmp(s.action, "*move")) return First(s.action, menu);
     return "Move:" + First("move_forward", false) + "," + First("strafe_left", false) + "," + First("move_back", false) +
@@ -225,7 +243,7 @@ struct Painter {
 // of a button's texture the disc fills the middle two thirds
 constexpr Place kAlone{4, 4, 24, 24};
 
-void Paint(const Places* places, const char* alone, bool menu, app::Picture& out) {
+void Paint(const Places* places, const char* alone, State state, app::Picture& out) {
     static const ULONG_PTR started = [] {
         ULONG_PTR token = 0;
         gp::GdiplusStartupInput input;
@@ -245,7 +263,7 @@ void Paint(const Places* places, const char* alone, bool menu, app::Picture& out
             const Place& p = places ? (*places)[i] : kAlone;
             if (!p.w || (alone && *alone != kSymbols[i].letter)) continue;
             float w = float(p.w * kScale), h = float(p.h * kScale), s = std::min(w, h) - (alone ? 0 : 7.5f * kScale);  // the places overlap
-            paint.Key(Label(kSymbols[i], menu),
+            paint.Key(Label(kSymbols[i], state),
                       {float(p.u * kScale) + (w - s) / 2, float(p.v * kScale) + (h - s) / 2, s, s});
         }
     }
@@ -359,11 +377,12 @@ const app::Picture* Picture(uint32_t id, uint32_t* version) {
         app::Picture picture;
         uint32_t version = 0, epoch = 0, revision = 0;
     };
-    static Made all[app::kPictures][2];
+    static Made all[app::kPictures][kStates];
     static uint32_t count = 0;
-    bool menu = MenuShown();
-    Made& m = all[id - 1][menu];
-    if (!m.version || m.epoch != g_epoch || m.revision != keys::BindRevision()) {
+    // all at once, so that none is made in the middle of a fight
+    for (int state = 0; state < kStates; state++) {
+        Made& m = all[id - 1][state];
+        if (m.version && m.epoch == g_epoch && m.revision == keys::BindRevision()) continue;
         m.epoch = g_epoch;
         m.revision = keys::BindRevision();
         Places places;
@@ -371,10 +390,11 @@ const app::Picture* Picture(uint32_t id, uint32_t* version) {
             std::lock_guard lock(g_lock);
             places = g_places;
         }
-        if (id == kLetters) Paint(&places, nullptr, menu, m.picture);
-        else Paint(nullptr, id == kWhite ? "c" : "b", menu, m.picture);
+        if (id == kLetters) Paint(&places, nullptr, State(state), m.picture);
+        else Paint(nullptr, id == kWhite ? "c" : "b", State(state), m.picture);
         m.version = ++count;
     }
+    const Made& m = all[id - 1][Now()];
     *version = m.version;
     return &m.picture;
 }

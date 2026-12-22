@@ -31,7 +31,7 @@ std::atomic<int> g_dx{0}, g_dy{0};
 std::atomic<bool> g_keyboard{true}, g_settle{false};
 std::atomic<uint64_t> g_capture_ms{0};  // PressedKey was asked
 std::atomic<uint64_t> g_wheel_ms[2] = {};
-constexpr uint64_t kTapMs = 80, kCaptureMs = 250;
+constexpr uint64_t kTapMs = 80, kCaptureMs = 250, kDoubleTapMs = 250;
 constexpr int kWheelUp = 0x0E, kWheelDown = 0x0F;  // codes Windows leaves unassigned: a notch is a tap
 constexpr int kStickMax = 32767;
 constexpr UINT_PTR kCursorTimer = 0x5543;
@@ -41,14 +41,17 @@ std::atomic<uint64_t> g_taken_ms{0};      // PointerInMenu
 std::atomic<uint64_t> g_asked_ms{0};      // PointerAsked
 std::atomic<uint64_t> g_press_ms[14] = {};  // Press, by button
 std::atomic<uint32_t> g_revision{1};
+std::atomic<uint32_t> g_commands{0};
+std::atomic<Showing> g_showing{Showing::Nothing};
+std::atomic<bool> g_finishing{false};
 
 // what an action presses: 0-7 analog A B X Y black white LT RT, 8-15 the buttons bits (dpad up down left right, start,
-// back, left thumb, right thumb), 16-19 the move keys
+// back, left thumb, right thumb), 16-19 the move keys, from kFirstCommand a Command
 struct Target {
     Action action;
     int button;
 };
-constexpr int kStart = 12, kFirstMove = 16;
+constexpr int kStart = 12, kBack = 13, kFirstMove = 16, kFirstCommand = 20;
 constexpr Target kActions[] = {
     {{"move_forward", "Move Forward", "W"}, 16},
     {{"move_back", "Move Back", "S"}, 17},
@@ -56,14 +59,19 @@ constexpr Target kActions[] = {
     {{"strafe_right", "Strafe Right", "D"}, 19},
     {{"jump", "Jump", "Space"}, 0},
     {{"fire", "Fire", "LMB"}, 7},
-    {{"alt_fire", "Alt Fire / Shield", "RMB"}, 6},
-    {{"next_weapon", "Change Weapon", "E,Wheel Up,Wheel Down"}, 3},
-    {{"melee", "Melee / Heavy Attack", "Q"}, 1},
-    {{"combo", "Combo Menu", "F"}, 2},
+    {{"alt_fire", "Alt / Shield", "RMB"}, 6},
+    {{"next_weapon", "Change / Finish", "E"}, 3},
+    {{"weapon_back", "Previous", "Wheel Up"}, kFirstCommand + WeaponBack},
+    {{"weapon_on", "Next", "Wheel Down"}, kFirstCommand + WeaponOn},
+    {{"weapon_1", "Pistols", "1"}, kFirstCommand + Weapon1},
+    {{"weapon_2", "Energy", "2"}, kFirstCommand + Weapon2},
+    {{"weapon_3", "Explosive", "3"}, kFirstCommand + Weapon3},
+    {{"melee", "Melee Attack", "Q,Mouse4"}, 1},
+    {{"combo", "Power Menu", "F,Mouse5"}, 2},
     {{"lock_on", "Lock On", "MMB,Shift"}, 15},
-    {{"camera", "First / Third Person", "V"}, 4},
-    {{"taunt", "Use / Taunt Menu", "T"}, 5},
-    {{"scores", "Scoreboard", "Tab"}, 13},
+    {{"camera", "Change View", "V"}, 4},
+    {{"taunt", "Taunt Menu", "T"}, 5},
+    {{"scores", "Scoreboard", "Tab"}, kBack},
     {{"pause", "Pause Menu", "Escape"}, kStart},
     {{"dpad_up", "D-Pad Up", "Up"}, 8},
     {{"dpad_down", "D-Pad Down", "Down"}, 9},
@@ -147,7 +155,30 @@ bool Active() {
     static const bool any = std::getenv("UC_KEYS_ANY") != nullptr;
     return g_hwnd && (any || GetForegroundWindow() == g_hwnd);
 }
+// a scripted run's keys: a file with the names of those held, comma separated
+const char* ScriptedKeys() {
+    static const char* path = std::getenv("UC_KEYS");
+    return path && *path ? path : nullptr;
+}
+bool ScriptedKey(int vk) {
+    const char* path = ScriptedKeys();
+    static std::mutex lock;
+    static std::vector<int> held;
+    static uint64_t read = 0;
+    std::lock_guard guard(lock);
+    if (uint64_t now = GetTickCount64(); now - read > 10) {
+        read = now;
+        char text[128] = {};
+        if (FILE* f = std::fopen(path, "r")) {
+            if (!std::fgets(text, sizeof(text), f)) text[0] = 0;
+            std::fclose(f);
+        }
+        held = Parse(text);
+    }
+    return std::find(held.begin(), held.end(), vk) != held.end();
+}
 bool Down(int vk) {
+    if (ScriptedKeys()) return ScriptedKey(vk);  // the real ones are someone at work beside it
     if (vk == kWheelUp || vk == kWheelDown) return GetTickCount64() - g_wheel_ms[vk == kWheelDown] < kTapMs;
     if (UINT scan = ScanOf(vk)) {
         UINT live = MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(GetWindowThreadProcessId(g_hwnd, nullptr)));
@@ -284,20 +315,51 @@ void Join(input::Pad& p) {
         if (i < 8) p.analog[i] = 0xFF;
         else p.buttons |= uint16_t(1u << (i - 8));
     }
+    Showing showing = menu ? Showing::Nothing : NowShowing();
+    bool powers = showing == Showing::UpperPowers || showing == Showing::LowerPowers;
+    // 1 to 6 choose from the open power menu, and the mouse buttons the left and the right of its lit row. Such a press
+    // is nothing else for as long as it is held, and one from before the menu opened stays what it was
+    constexpr int kPowerKeys[] = {'1', '2', '3', '4', '5', '6', VK_LBUTTON, VK_RBUTTON};
+    static bool was_down[std::size(kPowerKeys)] = {}, chose[std::size(kPowerKeys)] = {};
+    for (size_t i = 0; i < std::size(kPowerKeys); i++) {
+        bool down = Down(kPowerKeys[i]);
+        // with a finishing move's buttons up too, the symbols show the mouse buttons as the game has them
+        if (down && !was_down[i] && powers && (i < 6 || !Finishing())) {
+            int row = showing == Showing::LowerPowers ? 3 : 0;
+            g_commands |= 1u << (Power1 + (i < 6 ? int(i) : row + (i == 6 ? 0 : 2)));
+            chose[i] = true, used = true;
+        }
+        if (!down) chose[i] = false;
+        was_down[i] = down;
+    }
+    auto taken = [&](int vk) {
+        if (showing == Showing::Taunts && (vk == kWheelUp || vk == kWheelDown)) return true;
+        for (size_t i = 0; i < std::size(kPowerKeys); i++)
+            if (kPowerKeys[i] == vk) return chose[i];
+        return false;
+    };
+    static uint32_t commands_held = 0;
+    static bool scores_held = false;
+    uint32_t commands = 0;
+    bool scores = false;
     static bool pause_held = false, pause_backs = false;
     bool pause = false;
     int move[4] = {};
     for (size_t i = 0; i < kCount; i++) {
         int b = kActions[i].button;
         // in menus the mouse buttons and wheel have uses of their own
-        auto down = [menu](int vk) {
+        auto down = [&](int vk) {
             bool mouse = vk == VK_LBUTTON || vk == VK_RBUTTON || vk == kWheelUp || vk == kWheelDown;
-            return !(menu && mouse) && Down(vk);
+            return !(menu && mouse) && !taken(vk) && Down(vk);
         };
         if (!std::any_of(binds[i].begin(), binds[i].end(), down)) continue;
         used = true;
-        if (b >= kFirstMove) {
+        if (b >= kFirstCommand) {
+            commands |= 1u << (b - kFirstCommand);
+        } else if (b >= kFirstMove) {
             move[b - kFirstMove] = 1;
+        } else if (b == kBack && !menu) {
+            scores = true;
         } else if (b == kStart) {
             // pressed in a menu it backs out of it, and does nothing more once the menu has gone
             if (!pause_held) pause_backs = menu;
@@ -311,6 +373,25 @@ void Join(input::Pad& p) {
         }
     }
     pause_held = pause;
+    // a move key pressed again soon after a short press
+    static int moved[4] = {};
+    static uint64_t tapped[4] = {};
+    for (int i = 0; i < 4; i++) {
+        if (move[i] && !moved[i]) {
+            if (now - tapped[i] < kDoubleTapMs && Opt().double_tap_dodge) commands |= 1u << Dodge, tapped[i] = 0;
+            else std::fill(std::begin(tapped), std::end(tapped), 0), tapped[i] = now;
+        }
+        moved[i] = move[i];
+    }
+    // the scoreboard is up for as long as its key is down
+    if (scores != scores_held) commands |= 1u << (scores ? ScoresOn : ScoresOff);
+    scores_held = scores;
+    g_commands |= commands & ~commands_held & (menu ? 1u << ScoresOff : ~0u);
+    commands_held = commands;
+    if (showing == Showing::Taunts) {
+        if (Down(kWheelUp)) p.buttons |= 1, used = true;
+        if (Down(kWheelDown)) p.buttons |= 2, used = true;
+    }
     if (menu) {
         if (Down(VK_RETURN) && !Down(VK_MENU)) p.analog[0] = 0xFF, p.buttons |= 1u << (kStart - 8), used = true;  // Start: the title screen
         if (Down(VK_LBUTTON) && !pointer) p.analog[0] = 0xFF, used = true;
@@ -397,7 +478,7 @@ int TakeClicks() {
     return g_clicks.exchange(0);
 }
 
-bool PointerHeld() { return Active() && GetAsyncKeyState(VK_LBUTTON) < 0; }
+bool PointerHeld() { return Active() && Down(VK_LBUTTON); }
 
 void Press(int button) {
     if (button >= 0 && button < 14) g_press_ms[button] = GetTickCount64();
@@ -406,6 +487,17 @@ void Press(int button) {
 void PointerAsked() { g_asked_ms = GetTickCount64(); }
 
 void PointerInMenu() { g_taken_ms = GetTickCount64(); }
+
+void SetShowing(Showing what, bool finishing) {
+    g_showing = what;
+    g_finishing = finishing;
+}
+
+bool Finishing() { return g_finishing; }
+
+Showing NowShowing() { return g_showing; }
+
+uint32_t TakeCommands() { return g_commands.exchange(0); }
 
 bool Capturing() { return GetTickCount64() - g_capture_ms < kCaptureMs; }
 

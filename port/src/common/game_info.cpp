@@ -150,6 +150,7 @@ const app::GameInfo app::kGame = {
                 {"skip_intros", &uc::Opt().skip_intros, nullptr},
                 {"menu_animations", nullptr, &uc::Opt().menu_animations},
                 {"invert_mouse", &uc::Opt().invert_mouse, nullptr},
+                {"double_tap_dodge", &uc::Opt().double_tap_dodge, nullptr},
                 {"vibration", &uc::Opt().vibration, nullptr}},
     .load = uc::Load,
     .save = uc::Save,
