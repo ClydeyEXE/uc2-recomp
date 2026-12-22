@@ -40,7 +40,7 @@ body:
     id: settings
     attributes:
       label: Settings
-      description: Anything you changed in the F1 menu (resolution, aspect, frame limit, ...).
+      description: Anything you changed in Recomp Settings (resolution, aspect, frame limit, ...).
   - type: textarea
     id: log
     attributes:
