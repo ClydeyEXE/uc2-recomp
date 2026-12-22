@@ -14,18 +14,22 @@
 #include "game/movies.h"
 
 // UC_PAD: a file with the buttons in hex (the pad's own bits, face buttons A B X Y from 0x100), then optionally the
-// sticks' lx ly rx ry
+// sticks' lx ly rx ry; UC_PAD2 one for a second player
 static void ScriptedPad(int port, input::Pad& pad) {
-    static const char* path = std::getenv("UC_PAD");
-    if (port != 0) return;
+    static const char* paths[] = {std::getenv("UC_PAD"), std::getenv("UC_PAD2")};
+    if (port > 1 || (port == 1 && !paths[1])) return;
+    const char* path = paths[port];
     if (!path) {
         pad.connected = true;  // the keyboard's
         uc::keys::Join(pad);
         return;
     }
-    static ULONGLONG read = 0;
-    static unsigned held = 0;
-    static int stick[4] = {};
+    static ULONGLONG reads[2] = {};
+    static unsigned helds[2] = {};
+    static int sticks[2][4] = {};
+    ULONGLONG& read = reads[port];
+    unsigned& held = helds[port];
+    int(&stick)[4] = sticks[port];
     if (GetTickCount64() - read > 30) {
         read = GetTickCount64();
         if (FILE* f = std::fopen(path, "r")) {
@@ -41,7 +45,7 @@ static void ScriptedPad(int port, input::Pad& pad) {
         HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 4096, "UC_PADMAP");
         return m ? static_cast<volatile unsigned*>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, 0)) : nullptr;
     }();
-    unsigned buttons = held | (map ? *map : 0);
+    unsigned buttons = held | (map && port == 0 ? *map : 0);
     pad = {};
     pad.connected = true;
     pad.buttons = uint16_t(buttons & 0xFF);
@@ -51,7 +55,7 @@ static void ScriptedPad(int port, input::Pad& pad) {
     pad.ry = int16_t(stick[3]);
     for (int i = 0; i < 8; i++) pad.analog[i] = buttons >> (8 + i) & 1 ? 255 : 0;
     static const bool keys = std::getenv("UC_KEYS_ANY") != nullptr;
-    if (keys) uc::keys::Join(pad);
+    if (keys && port == 0) uc::keys::Join(pad);
 }
 
 namespace uc {

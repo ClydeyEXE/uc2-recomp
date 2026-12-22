@@ -32,7 +32,7 @@ if c=="start":
     open(L+"pid","w").write(str(p.pid)); print("pid",p.pid); sys.exit()
 pid=int(open(L+"pid").read())
 if c=="stop": subprocess.run(["taskkill","/F","/PID",str(pid)],capture_output=True); sys.exit()
-shots=[]; pad=lambda v:open(L+"pad.txt","w").write(v)
+shots=[]; pad=lambda v,f="pad.txt":open(L+f,"w").write(v)
 if str(pid) not in subprocess.run(["tasklist","/FI","PID eq %d"%pid],capture_output=True,text=True).stdout: print("GAME IS GONE"); print(open(L+"out.txt",errors="replace").read()[-1500:]); sys.exit(1)
 for t in sys.argv[2].split():
     if t.startswith("wait"): time.sleep(float(t[4:])); continue
@@ -41,9 +41,11 @@ for t in sys.argv[2].split():
         if im is not None: shots.append((t[4:] or str(len(shots)),im.convert("RGB")))
         continue
     if t.startswith("KEY/"): n,_,hold=t[4:].partition(":"); key(n,float(hold or .12)); continue
+    f="pad.txt"
+    if t.startswith("2/"): f="pad2.txt"; t=t[2:]  # the second player's, UC_PAD2
     b,_,hold=t.partition(":"); n,_,st=b.partition("/"); v=0
     for q in n.split("+"): v|=int(K.get(q,q),16)
-    pad("%x %s"%(v,st.replace("/"," "))); time.sleep(float(hold or .15)); pad("0"); time.sleep(.25)
+    pad("%x %s"%(v,st.replace("/"," ")),f); time.sleep(float(hold or .15)); pad("0",f); time.sleep(.25)
 if shots:
     n=len(shots); cols=min(n,4 if n>2 else 2); w=1900//cols if n>1 else 960; H=max(int(w*i.height/i.width) for _,i in shots); s=Image.new("RGB",(cols*w,-(-n//cols)*H)); d=ImageDraw.Draw(s)
     for i,(l,im) in enumerate(shots): s.paste(im.resize((w,int(w*im.height/im.width))),(i%cols*w,i//cols*H)); d.text((i%cols*w+5,i//cols*H+5),l,fill=(255,255,0)); im.save(L+"shot%d.png"%i)

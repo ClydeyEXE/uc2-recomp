@@ -22,9 +22,10 @@ constexpr float kWidth = 640, kHeight = 480;
 constexpr uint32_t kPixelShape = 0x467DE4;  // the game's own pixel shape, 0.909
 constexpr uint32_t kHudFlush = 0x135302;    // return addresses of the canvas flush: the match HUD,
 constexpr uint32_t kAimFlush = 0x9A173;     // the first person crosshair,
-constexpr uint32_t kMenuFlush = 0x135340;   // menus and the title screen
+constexpr uint32_t kMenuFlush = 0x135340;   // menus and the title screen,
+constexpr uint32_t kSplitFlush = 0xC8A20;   // and those over a split screen
 constexpr int kMaxQuads = 4096;
-constexpr float kTouch = 2;  // pixels apart that still count as one widget
+constexpr float kTouch = 2, kHalfTouch = 8;  // pixels apart that still count as one widget; in half a screen's HUD
 constexpr int kVertex = 6;   // floats: x y z colour u v
 
 template <class T>
@@ -49,11 +50,11 @@ int Root(Quad* q, int i) {
 
 // Quads that touch are one widget (a string, the health bar, the scoreboard): it stays on the left, or moves to the
 // middle or the right edge, by which third its middle is in
-void Spread(Quad* q, int n, float extra) {
+void Spread(Quad* q, int n, float extra, float touch) {
     static float bx0[kMaxQuads], bx1[kMaxQuads], by0[kMaxQuads], by1[kMaxQuads];
     for (int i = 0; i < n; i++)
         for (int j = i + 1; j < n; j++)
-            if (q[i].x0 <= q[j].x1 + kTouch && q[j].x0 <= q[i].x1 + kTouch && q[i].y0 <= q[j].y1 + kTouch &&
+            if (q[i].x0 <= q[j].x1 + touch && q[j].x0 <= q[i].x1 + touch && q[i].y0 <= q[j].y1 + kTouch &&
                 q[j].y0 <= q[i].y1 + kTouch) {
                 int a = Root(q, i), b = Root(q, j);
                 if (a != b) q[a].up = b;
@@ -166,7 +167,8 @@ X86_FUNC(sub_00099350) {
     uint32_t canvas = ctx.ecx;
     __imp__sub_00099350(ctx, base);
     uint32_t util = R32(canvas + 0xB4);
-    if (!Wide() || !util || R32(canvas + 0x68) != 640 || R32(canvas + 0x6C) != 480) return;
+    if (!Wide() || !util || R32(canvas + 0x68) != 640) return;
+    if (uint32_t h = R32(canvas + 0x6C); h != 480 && h != 240) return;  // the whole screen, or one of two players'
     float* to_screen = At<float>(util + 0x60);
     float* to_canvas = At<float>(util + 0x20);
     to_screen[0] = 2 / CanvasWidth();
@@ -185,13 +187,13 @@ X86_FUNC(sub_00142960) {
     uint32_t list = R32(util + 0xC);
     bool wide = Wide() && scale > 0 && std::fabs(2 / scale - width) < 1;
     ULONGLONG now = GetTickCount64();
-    if (ret == kMenuFlush)
+    if (ret == kMenuFlush || ret == kSplitFlush)
         for (int e = 0; e < batches; e++)
             if (int(R32(list + e * 64 + 0x10)) > 0) g_menu_ms = now;
     // while a menu is drawn, the HUD's flush carries its pop-ups (Begin Match?), which belong with the menu
     bool menu = uc::MenuShown();
     bool spread = !menu && (ret == kHudFlush || ret == kAimFlush);
-    bool centre = ret == kMenuFlush || (menu && ret == kHudFlush);
+    bool centre = ret == kMenuFlush || ret == kSplitFlush || (menu && ret == kHudFlush);
     int nq = 0;
     for (int e = 0; e < batches; e++) {
         uint32_t at = R32(list + e * 64 + 0xC);
@@ -200,7 +202,8 @@ X86_FUNC(sub_00142960) {
         if (wide) Widen(At<float>(at), count, width, centre, spread, quads, nq);
         CloseBottomRow(At<float>(at), count);
     }
-    if (nq) Spread(quads, nq, width - kWidth);
+    bool half = std::fabs(*At<float>(util + 0x60 + 5 * 4)) > 1.5f * 2 / kHeight;  // one of two players'
+    if (nq) Spread(quads, nq, width - kWidth, half ? kHalfTouch : kTouch);
     __imp__sub_00142960(ctx, base);
 }
 
