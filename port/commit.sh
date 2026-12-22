@@ -5,4 +5,4 @@ cd "$(dirname "$0")/.." && set -e
 git -C port/sdk -c core.safecrlf=false add -A  # new files too
 git -C port/sdk diff --cached --quiet || git -C port/sdk -c core.safecrlf=false commit -qm "$1"
 git -C port/sdk diff --binary 5584a25 HEAD > patches/xboxxbe-recomp-uc2.patch
-git add port patches tools docs README.md recomplauncher.json .github && git -c core.safecrlf=false commit -qm "$1" && git log --oneline -1
+git add port patches tools docs README.md CLAUDE.md CONTRIBUTING.md Setup.cmd Play.cmd recomplauncher.json .github && git -c core.safecrlf=false commit -qm "$1" && git log --oneline -1
