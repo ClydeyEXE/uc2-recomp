@@ -29,6 +29,18 @@ run("v0.5 saves",0,game(iso),setup=lambda l:put(l+"/"+D+OLD),has=[D+NEW,D+OLD])
 run("older saves",0,game(iso),setup=lambda l:put(l+"/xboxrecomp/"+OLD),has=[D+NEW,"xboxrecomp/"+OLD])
 def both(l): put(l+"/"+D+OLD,"old"); put(l+"/"+D+NEW,"new")
 run("own saves kept",0,game(iso),setup=both); bad+=open(tmp+"/own saves kept/"+D+NEW).read()!="new"
+INI="[video]\nheight=1440\nfps_limit=%d\nvsync=1\nanisotropy=8\nfps_counter=1\n[game]\nskip_boot_waits=1\n"
+def settings(name,p,want):
+    global bad
+    got=open(os.path.join(tmp,name,p)).read().split("\n")[:-1] if os.path.exists(os.path.join(tmp,name,p)) else None
+    if got!=want: bad+=1; print("FAIL",name,"settings",got)
+ALL=["vsync = true","anisotropic_filtering = 8","fps_counter = true","skip_intros = true"]
+run("v0.5 settings",0,game(iso),setup=lambda l:put(l+"/"+D+"ucc2_video.ini",INI%144),has=[D+"ucc2_video.ini"]); settings("v0.5 settings",D+"settings.toml",["fps_cap = 144"]+ALL)
+run("older settings",0,game(iso),setup=lambda l:put(l+"/xboxrecomp/ucc2_video.ini",INI%160)); settings("older settings",D+"settings.toml",["fps_cap = 1"]+ALL)
+run("launcher settings",0,game(iso),launcher="data",setup=lambda l:put(l+"/data/ucc2_video.ini",INI%0)); settings("launcher settings","data/settings.toml",ALL)
+run("default settings",0,game(iso),setup=lambda l:put(l+"/"+D+"ucc2_video.ini","[video]\nheight=480\nfps_limit=0\n"),hasnot=[D+"settings.toml"])
+def newer(l): put(l+"/"+D+"ucc2_video.ini",INI%60); put(l+"/"+D+"settings.toml","vsync = false\n")
+run("own settings kept",0,game(iso),setup=newer); settings("own settings kept",D+"settings.toml",["vsync = false"])
 put(app+"/portable.txt","")
 def normal(l): put(l+"/"+D+NEW); put(l+"/"+D+"settings.toml","fov = 1\n")
 run("portable",0,game(iso),setup=normal,hasnot=[D+"game_path.txt",D+"logs"])

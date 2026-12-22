@@ -33,12 +33,12 @@ game and exits: code 0 if it is good, 2 if no game was found, 3 if it is the wro
 
 ### Build from source
 To build the program yourself instead (or to change it), download **Source code (zip)** from the same release, unzip it
-somewhere with about 3 GB free (plus about 6 GB if the Visual Studio Build Tools need installing), and double-click
+somewhere with about 6 GB free (plus about 9 GB if the build tools need installing), and double-click
 **`Setup.cmd`**, then choose your `.iso` when it asks.
 
-- If Git, Python or the Visual Studio Build Tools are missing, it asks once, then installs them.
+- If Git, LLVM or the Visual Studio Build Tools are missing, it asks once, then installs them.
 - It then unpacks, checks, recompiles and builds the game.
-- The first run takes **30-60 minutes**. Leave the window open until it says **Done**.
+- The first run takes **15-45 minutes**. Leave the window open until it says **Done**.
 - If it stops with an error, fix what it says and run `Setup.cmd` again. It carries on where it stopped.
 
 Then double-click **`Play.cmd`**, or use the desktop shortcut that setup offers to make.
@@ -82,9 +82,17 @@ whole screen.
 
 With a G-Sync or FreeSync display, leave vertical sync off and set the frame limit to Match Monitor.
 
+### Updating
+Unzip the new release over the old one, or to a new folder. RecompLauncher updates the game from its own page. Your
+saves are kept, and so is your choice of game.
+
+Coming from v0.5 or older, the first start copies your saves to where this version keeps them, and takes over your
+frame limit, vsync, texture filtering, FPS counter and skipped intros. The old files stay as they were, so the older
+version still works. The **F1** menu is now **Options > Recomp Settings**, and the keyboard controls are new (above).
+
 ### Saves
-Saves, settings and logs are kept in `%LOCALAPPDATA%\uc2-recomp`. The first start of this version copies the saves of an
-older one and leaves the old files as they were; the older version's settings are not carried over.
+Saves, settings and logs are kept in `%LOCALAPPDATA%\uc2-recomp`. See [Updating](#updating) if you are
+coming from an older version.
 
 To keep everything with the game instead, for a USB stick or a synced folder, put an empty file named `portable.txt`
 beside `ucc2_recomp.exe`. It then goes in a `data` folder beside the exe. The first portable start copies your saves and

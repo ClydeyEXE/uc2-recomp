@@ -5,10 +5,12 @@
 //   4. %LOCALAPPDATA%\uc2-recomp.
 // Up to v0.5 the saves were in UDATA and TDATA at the top of that folder, and before v0.5 in %LOCALAPPDATA%\xboxrecomp.
 // A start with no saves of its own copies them to hdd\E, where the game now finds them, and leaves the old ones alone.
+// Their settings were in ucc2_video.ini; a start with no settings.toml takes over what the player had changed there.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
+#include <fstream>
 #include <system_error>
 
 #include "common/launch.h"
@@ -88,6 +90,26 @@ bool CopyWhole(const fs::path& from, const fs::path& to) {
     return !ec;
 }
 
+// What an older version's settings say, for a new settings file. Resolution and aspect are left out: that was the size
+// the game drew at, for a window of its own, and the picture now follows the screen.
+std::string OldSettings(const fs::path& ini) {
+    auto read = [&](const wchar_t* section, const wchar_t* key, int none) {
+        return int(GetPrivateProfileIntW(section, key, none, ini.c_str()));
+    };
+    std::string text;
+    // off was the default then, and any other number was the most the monitor could show
+    if (int limit = read(L"video", L"fps_limit", 0); limit > 0) {
+        bool kept = limit == 30 || limit == 60 || limit == 120 || limit == 144 || limit == 240;
+        text += "fps_cap = " + std::to_string(kept ? uint32_t(limit) : app::kFpsCapRefresh) + "\n";
+    }
+    if (read(L"video", L"vsync", 0)) text += "vsync = true\n";
+    if (int level = read(L"video", L"anisotropy", 1); level == 2 || level == 4 || level == 8 || level == 16)
+        text += "anisotropic_filtering = " + std::to_string(level) + "\n";
+    if (read(L"video", L"fps_counter", 0)) text += "fps_counter = true\n";
+    if (read(L"game", L"skip_boot_waits", 0)) text += "skip_intros = true\n";
+    return text;
+}
+
 }  // namespace
 
 fs::path DataDir() {
@@ -120,9 +142,22 @@ void ImportSaves() {
 void ImportSettings() {
     std::error_code ec;
     DataDir();
-    if (g_kind != Kind::Portable) return;
     fs::path to = DataDir() / app::kGame.settings, from = Local(L"uc2-recomp") / app::kGame.settings;
-    if (!fs::exists(to, ec) && fs::exists(from, ec)) CopyWhole(from, to);
+    if (g_kind == Kind::Source || fs::exists(to, ec)) return;
+    if (g_kind == Kind::Portable && fs::exists(from, ec)) {
+        CopyWhole(from, to);
+        return;
+    }
+    std::vector<fs::path> old{DataDir()};
+    if (g_kind == Kind::Portable) old.push_back(Local(L"uc2-recomp"));
+    if (g_kind != Kind::Launcher) old.push_back(Local(L"xboxrecomp"));
+    for (const fs::path& dir : old) {
+        fs::path ini = dir / L"ucc2_video.ini";
+        if (!fs::exists(ini, ec)) continue;
+        std::string text = OldSettings(ini);
+        if (!text.empty()) std::ofstream(to, std::ios::binary) << text;
+        return;
+    }
 }
 
 }  // namespace uc

@@ -3,6 +3,11 @@
 Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue. Past bugs and their fixes are in
 `docs/HISTORY.md`: read it when a symptom looks familiar, or before changing code a fix touched.
 
+The game is built from `port/`; its test scripts are in `port/tools`, and each says what it does at the top: `live.py`
+drives a running game step by step, `match.sh` starts a match for it, `tour.py` opens every map, `bench.py` and `lat.py`
+measure, and `drawdiff.py` compares the draws of neighbouring frames (`UC_BURST`). **The rest of this page, up to "Making
+a release", is about the port up to v0.5** (`docs/OLD-PORT.md`) and the scripts in `tools/` that drive it.
+
 ## Measuring
 - Every 10 s the log has a `[FRAMES]` line: p50/p90/p99 frame times and where the walker's time went. Presenting to
   the window, a frame's time runs from one `Present` call to the next (after the frame limit's wait), what the frame
@@ -238,7 +243,7 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 ## Making a release
 CI cannot build the game, so release zips are made on a machine that has built it:
 1. Write `docs/release-notes/<version>.md`, commit, tag the commit (`git tag v1.2.0`) and push both.
-2. Build at the tag (`bash port/build.sh`), so the exe reports that version.
+2. Build at the tag (`tools/build.cmd` or `bash port/build.sh`), so the exe reports that version.
 3. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
    `.sha256`. It holds the exe, its code DLL, README, LICENSE, `NOTICES.txt`, the licences, and `recomplauncher.json`
    (RecompLauncher's manifest, #45; the release refuses to go without it, and `check_release.py` checks it).

@@ -2,38 +2,34 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools/setup.ps1 [-Iso <path to your .iso, or an extracted disc folder>]
 #
-# With no -Iso it asks for the disc image in a file dialog. Missing tools (Git, Python 3.12, the Visual Studio 2022
-# Build Tools with CMake and Ninja) are installed with winget after one question. Each step is skipped when its
-# output is already there, so rerunning after a failure carries on where it stopped.
+# With no -Iso it asks for the disc image in a file dialog. Missing tools (Git, the Visual Studio 2022 Build Tools with
+# CMake and Ninja, and LLVM) are installed with winget after one question. Each step is skipped when its output is
+# already there, so rerunning after a failure carries on where it stopped.
 #
 #   -Yes             ask nothing: install what is missing and make the desktop shortcut
 #   -NoShortcut      do not make the desktop shortcut
-#   -Regenerate      rerun the recompiler even if src/recomp/gen exists (after changing hooks in src/recomp_manual.c)
 #   -AllowOtherDump  carry on when default.xbe is not the dump this project targets; expect it not to work
 #
-# Progress lines read "[n/9] What it's doing", and a failure ends with "Setup stopped: <why>" and exit code 1.
-param([Alias("GameDir")][string]$Iso, [switch]$Yes, [switch]$NoShortcut, [switch]$Regenerate, [switch]$AllowOtherDump)
+# UC2_LLVM names the bin folder of an LLVM elsewhere. Progress lines read "[n/7] What it's doing", and a failure ends
+# with "Setup stopped: <why>" and exit code 1.
+param([Alias("GameDir")][string]$Iso, [switch]$Yes, [switch]$NoShortcut, [switch]$AllowOtherDump)
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 
 $repo = Split-Path -Parent $PSScriptRoot
-$toolkit = Join-Path $repo "third_party\xboxrecomp"
-# Keep in step with the submodule. Used when the repo came as a zip, which leaves third_party/xboxrecomp empty.
-$toolkitUrl = "https://github.com/sp00nznet/xboxrecomp.git"
-$toolkitPin = "343b6d8901723b37ce568b2418c5df4e1fe1d223"
+$sdk = Join-Path $repo "port\sdk"
+$sdkUrl = "https://github.com/TGP482/XboxXBE-Recomp.git"
+$sdkPin = "5584a2585cb705145a4bc7db589ed1d3153bd734"
+$sdkPatch = Join-Path $repo "patches\xboxxbe-recomp-uc2.patch"
+$llvmVersion = "23.1.7"   # what the project is built with; any later one is used if it is there already
 $assets = Join-Path $repo "assets"
 $xbe = Join-Path $assets "default.xbe"
-$gen = Join-Path $repo "src\recomp\gen"
-$venv = Join-Path $repo "build\venv"
-$py = Join-Path $venv "Scripts\python.exe"
-$exePath = Join-Path $repo "build\game\ucc2_recomp.exe"
+$exePath = Join-Path $repo "port\out\build\release\ucc2_recomp.exe"
 $expectedSha1 = "1f6e3417b6a912b5d3503593fd54d9b7a92c4bd0"
-$patches = @("xboxrecomp-decode-stream.patch", "xboxrecomp-extvma-buffers.patch", "xboxrecomp-gpu-backend.patch") |
-    ForEach-Object { Join-Path $repo "patches\$_" }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 
 $script:step = 0
-function Step([string]$name) { $script:step++; Write-Host ""; Write-Host "[$script:step/9] $name" -ForegroundColor Cyan }
+function Step([string]$name) { $script:step++; Write-Host ""; Write-Host "[$script:step/7] $name" -ForegroundColor Cyan }
 function Fail([string]$msg) { Write-Host ""; Write-Host "Setup stopped: $msg" -ForegroundColor Red; exit 1 }
 function Run {
     $exe, $rest = $args
@@ -59,13 +55,12 @@ function Ask([string]$question) {
     return ($a -eq "" -or $a -match "^[yY]")
 }
 
-# Python 3.12 through the py launcher, else a python on PATH that is 3.12. The Store's python stub prints nothing.
-function Find-Python {
-    $p = Quiet "py -3.12 -c `"import sys; print(sys.executable)`""
-    if (-not $LASTEXITCODE -and $p) { return "$p".Trim() }
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        $v = Quiet "python -c `"import sys; print('%d.%d' % sys.version_info[:2], sys.executable)`""
-        if (-not $LASTEXITCODE -and "$v" -match "^3\.12 (.+)$") { return $Matches[1].Trim() }
+# The bin folder of an LLVM new enough, from UC2_LLVM or where its installer puts it.
+function Find-LLVM {
+    foreach ($bin in $env:UC2_LLVM, (Join-Path $env:ProgramFiles "LLVM\bin")) {
+        if (-not $bin -or -not (Test-Path (Join-Path $bin "clang++.exe")) -or -not (Test-Path (Join-Path $bin "lld-link.exe"))) { continue }
+        $v = "$(& (Join-Path $bin 'clang++.exe') --version)"
+        if ($v -match "clang version (\d+)" -and [int]$Matches[1] -ge [int]$llvmVersion.Split(".")[0]) { return $bin }
     }
     return $null
 }
@@ -86,14 +81,14 @@ function Has-CMakeNinja([string]$vs) {
 $started = Get-Date
 Refresh-Path   # new shells can miss PATH entries added by recent installs
 
-Step "Checking for Git, Python 3.12 and Visual Studio"
+Step "Checking for Git, Visual Studio and LLVM"
 $hasGit = [bool](Get-Command git -ErrorAction SilentlyContinue)
-$basePy = Find-Python
 $vs = Find-VS
+$llvm = Find-LLVM
 $missing = @()
 if (-not $hasGit) { $missing += "Git" }
-if (-not $basePy) { $missing += "Python 3.12" }
 if (-not $vs) { $missing += "Visual Studio 2022 Build Tools with C++, CMake and Ninja (about 6 GB)" }
+if (-not $llvm) { $missing += "LLVM $llvmVersion (about 3 GB)" }
 if ($vs -and -not (Has-CMakeNinja $vs)) {
     Fail ("Visual Studio at $vs has no CMake or Ninja. Open the Visual Studio Installer, choose Modify, and add " +
           "'C++ CMake tools for Windows'")
@@ -106,7 +101,7 @@ if (-not $missing) {
 } else {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Fail ("winget is not available to install $($missing -join ', '). Get winget as 'App Installer' from the " +
-              "Microsoft Store, or install them yourself: https://git-scm.com, https://www.python.org, and " +
+              "Microsoft Store, or install them yourself: https://git-scm.com, https://releases.llvm.org, and " +
               "https://visualstudio.microsoft.com/downloads/ (Build Tools, with the C++ workload)")
     }
     if (-not (Ask "Install $($missing -join ', ') with winget now? Windows will ask for permission")) {
@@ -114,7 +109,7 @@ if (-not $missing) {
     }
     $common = @("-e", "--accept-package-agreements", "--accept-source-agreements")
     if (-not $hasGit) { Install --id Git.Git --silent @common }
-    if (-not $basePy) { Install --id Python.Python.3.12 --silent @common }
+    if (-not $llvm) { Install --id LLVM.LLVM --version $llvmVersion --silent @common }
     if (-not $vs) {
         Write-Host "Visual Studio Build Tools take 10-20 minutes to install; its window shows progress"
         Install --id Microsoft.VisualStudio.2022.BuildTools @common --override `
@@ -123,46 +118,37 @@ if (-not $missing) {
     if ($script:restart) { Fail "the tools are installed, but Windows needs a restart. Restart, then run Setup.cmd again" }
     Refresh-Path
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "Git still not found after installing it. Open a new window and run setup again" }
-    $basePy = Find-Python
-    if (-not $basePy) { Fail "Python 3.12 still not found after installing it. Open a new window and run setup again" }
+    $llvm = Find-LLVM
+    if (-not $llvm) { Fail "LLVM still not found after installing it. Open a new window and run setup again" }
     $vs = Find-VS
     if (-not $vs -or -not (Has-CMakeNinja $vs)) { Fail "Visual Studio Build Tools still not found after installing them. Restart Windows and run setup again" }
 }
-Write-Host "Python $basePy, Visual Studio at $vs"
+Write-Host "Visual Studio at $vs, LLVM at $llvm"
 
-Step "Fetching the xboxrecomp toolkit"
-if (Test-Path (Join-Path $toolkit "tools\recomp")) {
+Step "Fetching the XboxXBE-Recomp toolkit"
+if (Test-Path (Join-Path $sdk "cmake\XbeRecomp.cmake")) {
     Write-Host "already there"
-} elseif (Test-Path (Join-Path $repo ".git")) {
-    Push-Location $repo
-    Run git submodule update --init
-    Pop-Location
 } else {
-    # A zip of this repo has no submodule contents, so clone the pinned toolkit commit instead.
-    if (Test-Path $toolkit) { Remove-Item -Recurse -Force $toolkit }
-    Run git clone -q $toolkitUrl $toolkit
-    Run git -C $toolkit checkout -q $toolkitPin
+    if (Test-Path $sdk) { Remove-Item -Recurse -Force $sdk }
+    # the patch is applied byte for byte, so line endings stay as they are
+    Run git -c core.autocrlf=false clone -q $sdkUrl $sdk
+    Run git -C $sdk config core.autocrlf false
+    Run git -C $sdk checkout -q $sdkPin
 }
-# In a git checkout, turn on the pre-commit hook that keeps game data and keys out of commits.
-if (Test-Path (Join-Path $repo ".git")) { Run git -C $repo config core.hooksPath .githooks }
-
-Step "Applying toolkit patches"
-Push-Location $toolkit
-Quiet "git apply --reverse --check `"$($patches[-1])`"" | Out-Null
+Push-Location $sdk
+Quiet "git apply --reverse --check `"$sdkPatch`"" | Out-Null
 if (-not $LASTEXITCODE) {
-    Write-Host "already applied"
-} elseif (-not (git status --porcelain)) {
-    foreach ($p in $patches) { Run git apply $p; Write-Host "applied $(Split-Path -Leaf $p)" }
+    Write-Host "patch already applied"
+} elseif ("$(git rev-parse HEAD)" -eq $sdkPin -and -not (git status --porcelain)) {
+    Run git apply $sdkPatch
+    Write-Host "applied $(Split-Path -Leaf $sdkPatch)"
 } else {
     Pop-Location
-    Fail ("third_party/xboxrecomp has changes that are not these patches. To start it clean (this discards them): " +
-          "git -C third_party/xboxrecomp checkout . ; git -C third_party/xboxrecomp clean -fd")
+    Fail "port\sdk is another version or has changes of its own. Delete that folder and run setup again"
 }
 Pop-Location
-
-Step "Installing Python packages"
-if (-not (Test-Path $py)) { Run $basePy -m venv $venv }
-Run $py -m pip install -q --disable-pip-version-check -r (Join-Path $repo "requirements.txt")
+# In a git checkout, turn on the pre-commit hook that keeps game data and keys out of commits.
+if (Test-Path (Join-Path $repo ".git")) { Run git -C $repo config core.hooksPath .githooks }
 
 Step "Extracting the game"
 if (Test-Path $xbe) {
@@ -191,7 +177,6 @@ if (Test-Path $xbe) {
 }
 
 Step "Checking the dump"
-Run $py -I (Join-Path $PSScriptRoot "verify_setup.py") $assets
 $stream = [IO.File]::OpenRead($xbe)
 $sha1 = -join ([Security.Cryptography.SHA1]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString("x2") })
 $stream.Dispose()
@@ -201,30 +186,15 @@ if ($sha1 -ne $expectedSha1) {
     Write-Host "warning: $msg" -ForegroundColor Yellow
 }
 
-Step "Recompiling (about 10 minutes)"
-if ((Test-Path (Join-Path $gen "recomp_funcs.h")) -and -not $Regenerate) {
-    Write-Host "src\recomp\gen already there; pass -Regenerate to rebuild it"
-} else {
-    New-Item -ItemType Directory -Force (Join-Path $repo "build"), $gen | Out-Null
-    $eh = Join-Path $repo "build\functions_eh.json"
-    Push-Location $toolkit
-    # The parser prints the certificate's keys, so its output goes to a file rather than a window people paste
-    # into issues.
-    & $py -m tools.xbe_parser $xbe --json (Join-Path $assets "default_analysis.json") > (Join-Path $repo "build\xbe_parser.log")
-    if ($LASTEXITCODE) { Fail "the XBE parser failed; its output is in build\xbe_parser.log" }
-    Run $py -m tools.disasm $xbe --text-only --force -v --extra-sections "XMV,D3DX,DSOUND,XNET,XONLINE,WMADEC,XACTENG,XGRPH,D3D,XPP"
-    Run $py -m tools.func_id $xbe -v
-    Run $py -m tools.abi_analysis $xbe -v
-    Run $py -I (Join-Path $PSScriptRoot "add_eh_entries.py") tools\disasm\output\functions.json $eh
-    Run $py -m tools.recomp $xbe --all --split 250 --game-name "Unreal Championship 2" --gen-dir $gen --functions $eh `
-        --exclude-manual (Join-Path $repo "src\recomp_manual.c")
-    Pop-Location
-}
+# the build reads the game from port\assets
+$link = Join-Path $repo "port\assets"
+if (-not (Test-Path $link)) { New-Item -ItemType Junction -Path $link -Target $assets | Out-Null }
 
-Step "Building (10-20 minutes the first time)"
+Step "Recompiling and building (10-20 minutes the first time)"
 $log = Join-Path $repo "build\build.log"
+$env:UC2_LLVM = $llvm
 cmd /c "`"$(Join-Path $PSScriptRoot 'build.cmd')`""
-if (-not (Test-Path $log)) { Fail "the build did not start; run toolsuild.cmd by hand to see why" }
+if (-not (Test-Path $log)) { Fail "the build did not start; run tools\build.cmd by hand to see why" }
 # A failed build can report a negative code (BUILD_EXIT=-1).
 $m = Select-String -Path $log -Pattern "BUILD_EXIT=(-?\d+)" | Select-Object -Last 1
 $exit = if ($m) { $m.Matches[0].Groups[1].Value } else { "none" }
@@ -236,9 +206,8 @@ if ($exit -ne "0" -or -not (Test-Path $exePath)) {
 if (-not $NoShortcut -and (Ask "Put a shortcut to the game on the desktop?")) {
     $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut(
         (Join-Path ([Environment]::GetFolderPath("Desktop")) "Unreal Championship 2.lnk"))
-    $lnk.TargetPath = Join-Path $PSHOME "powershell.exe"
-    $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $PSScriptRoot 'play.ps1')`""
-    $lnk.WorkingDirectory = $repo
+    $lnk.TargetPath = $exePath
+    $lnk.WorkingDirectory = Split-Path -Parent $exePath
     $lnk.IconLocation = "$exePath,0"
     $lnk.Save()
     Write-Host "made the desktop shortcut"

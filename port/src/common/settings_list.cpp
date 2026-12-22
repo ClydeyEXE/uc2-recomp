@@ -134,13 +134,14 @@ std::vector<Row> DisplayRows() {
                                {{0, "OFF"}, {1, "ON"}, {2, "ON + BOOST"}}, 0));
     rows.push_back(Numbers("FRAME LIMIT", "MATCH MONITOR KEEPS TO ITS REFRESH RATE", &s.fps_cap,
                            {{0, "OFF"},
+                            {30, "30"},
                             {60, "60"},
                             {120, "120"},
                             {144, "144"},
                             {165, "165"},
                             {240, "240"},
                             {app::kFpsCapRefresh, "MATCH MONITOR"}},
-                           6));
+                           7));
     rows.push_back(Switch("FPS COUNTER", "FRAMES A SECOND IN THE CORNER", &Opt().fps_counter, false));
     return rows;
 }

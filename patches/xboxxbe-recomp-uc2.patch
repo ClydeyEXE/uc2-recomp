@@ -1442,6 +1442,166 @@ index b1c13f2..61a0725 100644
  // a depth buffer as the 32 bit colour the console reads over its D24S8 words: stencil in blue, the depth's low,
  // middle and high bytes in green, red and alpha
  inline constexpr const char* kDepthBitsHlsl = R"(
+diff --git a/runtime/gpu/reflex.cpp b/runtime/gpu/reflex.cpp
+new file mode 100644
+index 0000000..24cce88
+--- /dev/null
++++ b/runtime/gpu/reflex.cpp
+@@ -0,0 +1,133 @@
++#include "gpu/reflex.h"
++
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++
++#include <atomic>
++#include <chrono>
++#include <cstdlib>
++#include <mutex>
++
++#include "app/app.h"
++#include "core/log.h"
++
++namespace gpu::reflex {
++
++namespace {
++
++// nvapi.h's NV_SET_SLEEP_MODE_PARAMS_V1 and NV_LATENCY_MARKER_PARAMS_V1
++struct SleepMode {
++    uint32_t version;
++    uint8_t low_latency, boost;
++    uint32_t minimum_interval_us;
++    uint8_t use_markers;
++    uint8_t reserved[31];
++};
++struct Marker {
++    uint32_t version;
++    uint64_t frame;
++    uint32_t type;
++    uint8_t reserved[64];
++};
++static_assert(sizeof(SleepMode) == 44 && sizeof(Marker) == 88);
++template <class T>
++constexpr uint32_t kVersion1 = uint32_t(sizeof(T)) | 1u << 16;
++
++using QueryInterface = void* (*)(uint32_t id);
++using Initialize = int (*)();
++using SetSleepMode = int (*)(void* device, SleepMode*);
++using SleepCall = int (*)(void* device);
++using SetMarker = int (*)(void* device, Marker*);
++
++SetSleepMode g_set_mode = nullptr;
++SleepCall g_sleep = nullptr;
++SetMarker g_marker = nullptr;
++std::atomic<void*> g_device{nullptr};
++std::atomic<bool> g_available{false}, g_on{false};
++std::mutex g_lock;  // the device against a sleep or marker on another thread
++uint32_t g_applied = 0;
++
++bool Load() {
++    static const bool loaded = [] {
++        HMODULE dll = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++        if (!dll) return false;
++        auto query = reinterpret_cast<QueryInterface>(reinterpret_cast<void*>(GetProcAddress(dll, "nvapi_QueryInterface")));
++        if (!query) return false;
++        auto init = reinterpret_cast<Initialize>(query(0x0150E828));
++        g_set_mode = reinterpret_cast<SetSleepMode>(query(0xAC1CA9E0));
++        g_sleep = reinterpret_cast<SleepCall>(query(0x852CD1D2));
++        g_marker = reinterpret_cast<SetMarker>(query(0xD9984C05));
++        return init && g_set_mode && g_sleep && g_marker && init() == 0;
++    }();
++    return loaded;
++}
++
++int Apply(void* device, uint32_t setting) {
++    SleepMode mode{};
++    mode.version = kVersion1<SleepMode>;
++    mode.low_latency = setting != 0;
++    mode.boost = setting == 2;
++    mode.use_markers = setting != 0;
++    return g_set_mode(device, &mode);
++}
++
++}  // namespace
++
++// the driver's library is loaded only once the setting asks for it: loading it costs a slow frame later on
++void SetDevice(void* device, uint32_t vendor) {
++    std::lock_guard lock(g_lock);
++    g_device = device;
++    g_applied = 0;
++    g_on = false;
++    g_available = device && vendor == 0x10DE;
++}
++
++bool Available() { return g_available; }
++
++void Sleep(uint64_t frame) {
++    if (!g_available) return;
++    uint32_t want = app::Get().reflex;
++    void* device = nullptr;
++    {
++        std::lock_guard lock(g_lock);
++        device = g_device;
++        if (!device) return;
++        if (want != g_applied) {
++            int status = Load() ? Apply(device, want) : -1;
++            if (status) g_available = false;
++            g_applied = want;
++            g_on = want != 0 && status == 0;
++            LOGR("Reflex: %s (%d)", want == 0 ? "off" : want == 1 ? "on" : "on + boost", status);
++        }
++    }
++    if (!g_on) return;
++    auto t = std::chrono::steady_clock::now();
++    int status = g_sleep(device);
++    static const bool log = std::getenv("XBE_PERF") != nullptr;
++    if (log) {
++        static double sum = 0;
++        static uint32_t n = 0;
++        sum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
++        if (++n == 1000) {
++            LOGR("Reflex: %.3f ms mean sleep, status %d, frame %llu", sum / n, status, (unsigned long long)frame);
++            sum = n = 0;
++        }
++    }
++}
++
++void Set(Mark mark, uint64_t frame) {
++    if (!g_on) return;
++    Marker m{};
++    m.version = kVersion1<Marker>;
++    m.frame = frame;
++    m.type = uint32_t(mark);
++    std::lock_guard lock(g_lock);
++    if (void* device = g_device) g_marker(device, &m);
++}
++
++}  // namespace gpu::reflex
+diff --git a/runtime/gpu/reflex.h b/runtime/gpu/reflex.h
+new file mode 100644
+index 0000000..8be7096
+--- /dev/null
++++ b/runtime/gpu/reflex.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <cstdint>
++
++// NVIDIA Reflex through the driver's own nvapi64.dll: the title's frame starts as late as the GPU allows
++namespace gpu::reflex {
++
++enum class Mark : uint32_t { SimulationStart, SimulationEnd, RenderStart, RenderEnd, PresentStart, PresentEnd };
++
++// render thread: the Direct3D device frames are drawn with and its adapter's PCI vendor, null when it goes
++void SetDevice(void* device, uint32_t vendor = 0);
++bool Available();              // an NVIDIA GPU, on Direct3D 11 or 12, whose driver hasn't refused
++void Sleep(uint64_t frame);    // title thread, before it reads its input for this frame: waits as the driver asks
++void Set(Mark mark, uint64_t frame);
++
++}  // namespace gpu::reflex
 diff --git a/runtime/gpu/render_thread.cpp b/runtime/gpu/render_thread.cpp
 index d06532d..b4486cd 100644
 --- a/runtime/gpu/render_thread.cpp
@@ -1513,6 +1673,94 @@ index d06532d..b4486cd 100644
  
      std::mutex m_;
      std::condition_variable cv_, done_cv_;
+diff --git a/runtime/gpu/shader_store.cpp b/runtime/gpu/shader_store.cpp
+new file mode 100644
+index 0000000..2746bed
+--- /dev/null
++++ b/runtime/gpu/shader_store.cpp
+@@ -0,0 +1,62 @@
++#include "gpu/shader_store.h"
++
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <vector>
++
++#include "app/app.h"
++#include "core/log.h"
++#include "gpu/shaders.h"
++
++namespace gpu::shaderstore {
++
++namespace {
++constexpr uint32_t kMagic = 0x31445358;  // "XSD1": also the version, with the compiler flags
++constexpr uint32_t kMaxBytes = 4u << 20;
++
++struct Entry {
++    uint32_t magic, stage;
++    uint64_t key, check;
++    uint32_t bytes, zero;
++};
++std::FILE* g_file = nullptr;
++
++std::filesystem::path Path() { return app::DataDir() / "shaders.cache"; }
++}  // namespace
++
++size_t Load(const Each& each) {
++    if (g_file) std::fclose(g_file);
++    g_file = nullptr;
++    size_t n = 0;
++    std::error_code ec;
++    uintmax_t good = 0;
++    if (std::FILE* f = _wfopen(Path().c_str(), L"rb")) {
++        std::vector<uint8_t> code;
++        for (Entry e; std::fread(&e, sizeof(e), 1, f) == 1;) {
++            if (e.magic != kMagic || !e.bytes || e.bytes > kMaxBytes) break;
++            code.resize(e.bytes);
++            if (std::fread(code.data(), 1, e.bytes, f) != e.bytes || Hash(code.data(), e.bytes, e.key) != e.check) break;
++            each(e.key, char(e.stage), code.data(), code.size());
++            good += sizeof(e) + e.bytes;
++            n++;
++        }
++        std::fclose(f);
++        if (std::filesystem::file_size(Path(), ec) != good) std::filesystem::resize_file(Path(), good, ec);
++    }
++    // another instance has it open: this one keeps what it compiles to itself
++    if (app::Instance() <= 1) g_file = _wfopen(Path().c_str(), L"ab");
++    return n;
++}
++
++void Add(uint64_t key, char stage, const void* code, size_t bytes) {
++    if (!g_file || !bytes || bytes > kMaxBytes) return;
++    Entry e{kMagic, uint32_t(stage), key, Hash(code, bytes, key), uint32_t(bytes), 0};
++    std::vector<uint8_t> all(sizeof(e) + bytes);  // one write, so a run ended here leaves at most the last cut short
++    std::memcpy(all.data(), &e, sizeof(e));
++    std::memcpy(all.data() + sizeof(e), code, bytes);
++    std::fwrite(all.data(), 1, all.size(), g_file);
++    std::fflush(g_file);
++}
++
++}  // namespace gpu::shaderstore
+diff --git a/runtime/gpu/shader_store.h b/runtime/gpu/shader_store.h
+new file mode 100644
+index 0000000..448f7b0
+--- /dev/null
++++ b/runtime/gpu/shader_store.h
+@@ -0,0 +1,14 @@
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++
++// compiled shaders kept on disk between runs, so an effect's first appearance does not hold a frame up while its
++// shader is compiled. Keys are the hashes of source, entry and profile; one thread
++namespace gpu::shaderstore {
++
++using Each = std::function<void(uint64_t key, char stage, const void* code, size_t bytes)>;  // stage: v, p or g
++size_t Load(const Each& each);  // all that is stored; a file cut short or of another version is started again
++void Add(uint64_t key, char stage, const void* code, size_t bytes);
++
++}  // namespace gpu::shaderstore
 diff --git a/runtime/gpu/shaders.cpp b/runtime/gpu/shaders.cpp
 index e8c5f0a..c5f299f 100644
 --- a/runtime/gpu/shaders.cpp

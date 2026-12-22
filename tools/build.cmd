@@ -1,5 +1,5 @@
 @echo off
-rem Builds the game from any shell. The log goes to build\build.log; its last line is BUILD_EXIT=<code>.
+rem Builds the port (port\) from any shell; tools\setup.ps1 fetches what it needs. The log goes to build\build.log; its last line is BUILD_EXIT=<code>.
 set "PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer;%PATH%"
 for /f "usebackq tokens=2*" %%a in (`reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /v Path`) do set "PATH=%%b;%PATH%"
 for /f "usebackq tokens=2*" %%a in (`reg query "HKCU\Environment" /v Path`) do set "PATH=%%b;%PATH%"
@@ -24,6 +24,12 @@ if not defined VSDIR (
     exit /b 1
 )
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
-cmake -S . -B build\game -G Ninja -DCMAKE_BUILD_TYPE=Release > build\build.log 2>&1
-cmake --build build\game -- -k 0 >> build\build.log 2>&1
-echo BUILD_EXIT=%ERRORLEVEL% >> build\build.log
+rem LLVM: the bin folder UC2_LLVM names, else where its installer puts it. After vcvars64, which may add an older one.
+if not defined UC2_LLVM set "UC2_LLVM=%ProgramFiles%\LLVM\bin"
+set "PATH=%UC2_LLVM%;%PATH%"
+cd /d "%~dp0..\port"
+cmake --preset release > ..\build\build.log 2>&1
+if errorlevel 1 goto done
+cmake --build out\build\release >> ..\build\build.log 2>&1
+:done
+echo BUILD_EXIT=%ERRORLEVEL% >> "%~dp0..\build\build.log"

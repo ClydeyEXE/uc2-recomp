@@ -20,13 +20,16 @@ jobs:
       - name: No game data, generated code or binaries
         run: python -I tools/check_files.py --tracked
 
-      - name: Setup's toolkit pin matches the submodule
+      # Setup applies this to the toolkit commit it pins; a developer's tree already has it in.
+      - name: The patch applies to the toolkit setup pins
         run: |
-          sub=$(git ls-tree HEAD third_party/xboxrecomp | awk '{print $3}')
-          grep -q "toolkitPin = \"$sub\"" tools/setup.ps1 || { echo "::error file=tools/setup.ps1::\$toolkitPin is not the submodule's commit $sub"; exit 1; }
+          url=$(sed -n 's/^\$sdkUrl = "\(.*\)"$/\1/p' tools/setup.ps1)
+          pin=$(sed -n 's/^\$sdkPin = "\(.*\)"$/\1/p' tools/setup.ps1)
+          git clone -q "$url" "$RUNNER_TEMP/sdk"
+          git -C "$RUNNER_TEMP/sdk" checkout -q "$pin"
+          git -C "$RUNNER_TEMP/sdk" apply "$PWD/patches/xboxxbe-recomp-uc2.patch"
 
-      # Every player's setup applies these to the pinned toolkit commit; a developer's tree already has them in.
-      - name: Patches apply to the pinned toolkit
+      - name: The old port's patches apply to its toolkit
         working-directory: third_party/xboxrecomp
         run: |
           for p in decode-stream extvma-buffers gpu-backend; do
