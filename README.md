@@ -105,8 +105,9 @@ close it, and use the frame limit above instead.
 
 ## Contributing
 Bug reports are welcome: the [bug report form](https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml)
-asks for your version, your GPU and the end of the newest `game_*.log` in `%LOCALAPPDATA%\uc2-recomp\logs` (under
-RecompLauncher, `logs` in the launcher's data folder for the game). Please attach no game files.
+asks for your version, your GPU and the end of `game.log` in `%LOCALAPPDATA%\uc2-recomp\logs` (under
+RecompLauncher, `recompdata\logs` in the game's folder). If you have started the game again since, use
+`game.log.01.txt`: the 19 starts before the last are kept, `01` the newest. Please attach no game files.
 Code contributions aren't taken; see [CONTRIBUTING.md](CONTRIBUTING.md). For working on the code yourself,
 see [docs/BUILDING.md](docs/BUILDING.md) (the build by hand, run-time settings), [docs/DEVELOPING.md](docs/DEVELOPING.md)
 (debugging tools) and [docs/HISTORY.md](docs/HISTORY.md) (past bugs and their fixes).

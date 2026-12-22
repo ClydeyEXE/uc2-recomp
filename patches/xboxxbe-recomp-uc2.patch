@@ -346,6 +346,45 @@ index 97b6437..be22e7d 100644
          XAUDIO2_BUFFER xb{};
          xb.AudioBytes = kFrames * kChannels * sizeof(float);
          xb.pAudioData = reinterpret_cast<const BYTE*>(b);
+diff --git a/runtime/core/log.cpp b/runtime/core/log.cpp
+index 7e6507d..248df38 100644
+--- a/runtime/core/log.cpp
++++ b/runtime/core/log.cpp
+@@ -29,13 +29,33 @@ static int RunNumber(const fs::path& file, const std::string& prefix) {
+     return std::atoi(name.c_str() + prefix.size() + 1);
+ }
+ 
++// Keeps the last run's log, and the ones before it, as <log>.01.txt (the newest) to .19.txt: a crash is often reported
++// after another start. False if a file is in the way or in use, with nothing overwritten.
++static bool KeepEarlier(const std::string& log) {
++    constexpr int kEarlier = 19;
++    std::error_code ec;
++    if (auto size = fs::file_size(log, ec); ec || !size) return true;
++    auto slot = [&](int i) {
++        char end[16];
++        std::snprintf(end, sizeof(end), ".%02d.txt", i);
++        return i ? log + end : log;
++    };
++    int free = 1;  // the first gap takes the shift, so a log someone deleted costs no other
++    while (free < kEarlier && fs::exists(slot(free), ec)) free++;
++    for (int i = free; i > 0; i--) {
++        fs::rename(slot(i - 1), slot(i), ec);
++        if (ec) return false;
++    }
++    return true;
++}
++
+ void Init(const std::string& dir, const std::string& prefix, bool append) {
+     std::lock_guard<std::mutex> lock(g_mutex);
+     std::error_code ec;
+     fs::create_directories(dir, ec);
+     if (!kVerbose) {
+         g_path = (fs::path(dir) / (prefix + ".log")).string();
+-        g_file = std::fopen(g_path.c_str(), append ? "a" : "w");
++        g_file = std::fopen(g_path.c_str(), append || !KeepEarlier(g_path) ? "a" : "w");
+         return;
+     }
+     std::vector<std::pair<int, fs::path>> runs;
 diff --git a/runtime/core/log.h b/runtime/core/log.h
 index ea8516c..876bed3 100644
 --- a/runtime/core/log.h

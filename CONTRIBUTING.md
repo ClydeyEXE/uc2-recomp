@@ -4,7 +4,7 @@ This is a one-person project, and it doesn't take code contributions: no pull re
 to be assigned an issue or added as a collaborator. Issues are the owner's to-do list, not tasks up for grabs.
 
 What does help:
-- Bug reports: what happened, your GPU, and the end of the newest log in `%LOCALAPPDATA%\uc2-recomp\logs`. No game files.
+- Bug reports: what happened, your GPU, and the end of `game.log` in `%LOCALAPPDATA%\uc2-recomp\logs` (`game.log.01.txt` if you started the game again since). No game files.
 - Playtest feedback, in the issues that ask for it.
 
 Please don't point to leaked Epic source, ports built from it, or unreleased prototype builds. The project doesn't

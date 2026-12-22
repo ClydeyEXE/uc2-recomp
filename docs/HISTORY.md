@@ -158,3 +158,15 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     voice read the empty window: in scripted 3-5 bot matches 5-49 packets in a run were all zeros, every one resolved
     as `hiwin` with the data sitting in RAM. A page the title named as RAM that no live window page claims now
     resolves to RAM; the same matches play every stream packet with data.
+
+## The port on XboxXBE-Recomp (`port/`, from v0.6)
+26. **Grass and other ground lit up from some places (DM-Ascension).** The title queues draws after the library's
+    `SetStateVB` and `LazySetState` have run, and the port read the texture settings when it later walked the queue, so
+    a draw could take the next object's: in one burst, 28 of 119 frames had a wrong one. The settings are now taken when
+    those two run, and it is 0 of 119, with the other draws unchanged.
+27. **The coup de grace lesson could not be finished with a mouse.** The combo needs both triggers together, then again,
+    then a jump, and the prompts showed one button. The prompt now shows both clicks with a "+", and the lesson
+    completes with them.
+28. **A source build failed on a missing header.** New files in `port/sdk` were left out of the patch, because
+    `port/commit.sh` committed changed files only. Building from a clean copy with `Setup.cmd` found it: do that before
+    a release.

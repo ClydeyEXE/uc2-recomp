@@ -35,6 +35,13 @@ def settings(name,p,want):
     got=open(os.path.join(tmp,name,p)).read().split("\n")[:-1] if os.path.exists(os.path.join(tmp,name,p)) else None
     if got!=want: bad+=1; print("FAIL",name,"settings",got)
 ALL=["vsync = true","anisotropic_filtering = 8","fps_counter = true","skip_intros = true"]
+def logs(name,had,want):  # the logs of earlier starts: had and want are the numbers there before and after, 0 the last start's
+    global bad
+    L=lambda l,i:l+"/"+D+"logs/check_game.log"+(".%02d.txt"%i if i else "")
+    run(name,0,game(iso),setup=lambda l:[put(L(l,i),"run %d"%i) for i in had]); l=os.path.join(tmp,name)
+    got=[open(L(l,i)).read() if os.path.exists(L(l,i)) else None for i in range(1,21)]
+    if got!=[None if w is None else "run %d"%w for w in want]+[None]*(20-len(want)): bad+=1; print("FAIL",name,got)
+logs("logs kept",[0,1,2],[0,1,2]); logs("logs with a gap",[0,1,3],[0,1,3]); logs("logs, 20 at most",range(20),range(19))
 run("v0.5 settings",0,game(iso),setup=lambda l:put(l+"/"+D+"ucc2_video.ini",INI%144),has=[D+"ucc2_video.ini"]); settings("v0.5 settings",D+"settings.toml",["fps_cap = 144"]+ALL)
 run("older settings",0,game(iso),setup=lambda l:put(l+"/xboxrecomp/ucc2_video.ini",INI%160)); settings("older settings",D+"settings.toml",["fps_cap = 1"]+ALL)
 run("launcher settings",0,game(iso),launcher="data",setup=lambda l:put(l+"/data/ucc2_video.ini",INI%0)); settings("launcher settings","data/settings.toml",ALL)
