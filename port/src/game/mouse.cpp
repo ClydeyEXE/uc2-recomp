@@ -21,6 +21,7 @@ void MouseAxes(X86Context& ctx, uint8_t*) {
     uc::ue::SetLocalPlayer(R32(ctx.esi + kViewportActor));
     uc::ue::UpdateHooks();
     uc::MenuTick(ctx);
+    uc::ConsoleTick(ctx);
     g_seconds = std::bit_cast<float>(ctx.ebx);
 }
 
