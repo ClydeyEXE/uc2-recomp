@@ -1,5 +1,6 @@
 // The mouse turns the view directly: its movement is added to the axes the engine turns the view by after the
 // game's own input script has worked them out, past the acceleration and aim help the look stick passes through
+#include <algorithm>
 #include <bit>
 
 #include "common/mouse_keyboard.h"
@@ -15,6 +16,27 @@ constexpr float kDegrees = 0.055f;  // a count, at sensitivity 1
 constexpr float kAxis = kDegrees * 65536 / 360 / 32;
 
 float g_seconds;  // the title's thread only
+
+// Locked on, the view turns toward the enemy, but not by less than a least step a frame: at a high frame rate every step
+// is less, and the view stops well short. The step is made what it was a second at the console's rate.
+// Turning away harder than the pull-off strength for half a second lets go. That suits a stick, and is a mouse turned at
+// 17 degrees a second: with the mouse it takes a swipe.
+void LockOn(uint32_t player, float seconds) {
+    constexpr float kConsoleFrame = 1.0f / 30, kSwipe = 720;  // the axis's units: 127 degrees a second
+    static int turn = 0, look = 0;  // the game's own
+    static float pull = 0;
+    auto step = [&](const char* name, int& own) {
+        uint32_t at = uc::ue::Offset(player, name);
+        if (!at) return;
+        int& value = *uc::ue::At<int>(player + at);
+        if (!own) own = value;
+        value = std::max(1, int(float(own) * std::min(seconds / kConsoleFrame, 1.0f)));
+    };
+    step("MinLockAdjust_Turn", turn);
+    step("MinLockAdjust_LookUp", look);
+    if (!pull) pull = uc::ue::Get<float>(player, "LockPullOffStrength");
+    if (pull) uc::ue::Set(player, "LockPullOffStrength", uc::keys::KeyboardActive() ? std::max(pull, kSwipe) : pull);
+}
 }  // namespace
 
 // in the viewport's UpdateInput, once a frame: esi the viewport, ebx the frame's seconds as a float
@@ -26,6 +48,7 @@ void MouseAxes(X86Context& ctx, uint8_t*) {
     uc::prompts::Tick();
     uc::ConsoleTick(ctx);
     g_seconds = std::bit_cast<float>(ctx.ebx);
+    if (uint32_t player = uc::ue::LocalPlayer(); player && g_seconds > 0) LockOn(player, g_seconds);
 }
 
 static void PlayerInput(uc::ue::ScriptCall& call) {

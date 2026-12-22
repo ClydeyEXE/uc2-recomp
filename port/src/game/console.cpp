@@ -1,4 +1,5 @@
 // UC_CONSOLE: a file whose text is run as a console command each time it changes, for tests that change map in one run
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +27,30 @@ static void GoToNode(X86Context& ctx, const char* text) {
     uc::ue::Call(ctx, player, "ClientSetLocation", &to, sizeof(to));
 }
 
+// "foe ahead aside": the player to that far in front of and beside the first other one, who is held there
+static void GoToFoe(X86Context& ctx, const char* text) {
+    float ahead = 600, aside = 0;
+    std::sscanf(text, "%f %f", &ahead, &aside);
+    uint32_t player = uc::ue::LocalPlayer(), pawn = uc::ue::Get<uint32_t>(player, "Pawn"), foe = 0;
+    for (uint32_t i = 0; i < uc::ue::ObjectCount() && !foe; i++) {
+        uint32_t o = uc::ue::Object(i);
+        if (o && o != pawn && uc::ue::IsA(o, "Pawn") && uc::ue::Get<uint32_t>(o, "Controller") &&
+            uc::ue::Get<uint32_t>(o, "Controller") != player && uc::ue::Get<int>(o, "Health") > 0)
+            foe = o;
+    }
+    if (!foe || !pawn) return;
+    struct { float at[3]; int turn[3]; } to{{}, {0, 0, 0}};
+    std::memcpy(to.at, uc::ue::At<float>(foe + uc::ue::Offset(foe, "Location")), sizeof(to.at));
+    int faces = uc::ue::At<int>(foe + uc::ue::Offset(foe, "Rotation"))[1];
+    float yaw = float(faces) * 3.14159265f / 32768;
+    to.at[0] += std::cos(yaw) * ahead - std::sin(yaw) * aside;
+    to.at[1] += std::sin(yaw) * ahead + std::cos(yaw) * aside;
+    to.turn[1] = faces + 32768;
+    uc::ue::Call(ctx, player, "ClientSetLocation", &to, sizeof(to));
+    uc::ue::Set(foe, "GroundSpeed", 0.0f);
+    uc::ue::Set(foe, "Health", 9999);
+}
+
 void uc::ConsoleTick(X86Context& ctx) {
     static const char* path = std::getenv("UC_CONSOLE");
     if (!path) return;
@@ -49,6 +74,8 @@ void uc::ConsoleTick(X86Context& ctx) {
             uint32_t pawn = uc::ue::Get<uint32_t>(uc::ue::LocalPlayer(), "Pawn");
             uc::ue::Set(pawn, (std::string(kind) + "Amount").c_str(), uc::ue::Get<float>(pawn, (std::string("Max") + kind).c_str()));
         }
+    else if (command.starts_with("foe "))
+        GoToFoe(ctx, command.c_str() + 4);
     else if (command.starts_with("node "))
         GoToNode(ctx, command.c_str() + 5);
     else

@@ -4,7 +4,7 @@ k=ctypes.WinDLL('kernel32',use_last_error=True)
 k.OpenProcess.restype=ctypes.c_void_p; k.ReadProcessMemory.argtypes=[ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p,ctypes.c_size_t,ctypes.c_void_p]
 class Mem:
     def __init__(s,log=None):
-        s.pid=int(re.search(r'Game\.exe\s+(\d+)',subprocess.run(['tasklist'],capture_output=True,text=True).stdout).group(1))
+        s.pid=int(re.search(r'ucc2_recomp\.exe\s+(\d+)',subprocess.run(['tasklist'],capture_output=True,text=True).stdout).group(1))
         here=os.path.dirname(os.path.abspath(__file__)); L=os.path.join(here,'../out/live/out.txt')
         g=re.search(r'guest base ([0-9A-Fa-f]+)',open(log or L,errors='replace').read()); s.base=int(g.group(1),16) if g else 1<<32; s.h=k.OpenProcess(0x10,False,s.pid)
     def rd(s,va,n):

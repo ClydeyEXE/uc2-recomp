@@ -9,9 +9,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #include "common/options.h"
 #include "game/movies.h"
+#include "game/script.h"
 #include "game/view.h"
 #include "xdk/hle.h"
 using namespace kernel;
@@ -98,6 +100,51 @@ bool Quarters(const float* v, int count) {
     return middles == 4;
 }
 
+// What the HUD draws at a point of the scene (the lock-on ring, the Sonar combo's markers) goes where that point is on
+// the wider picture. It is told apart by when it was drawn: from the point's conversion to the end of that function.
+struct Place {
+    int batch, vertex;
+    bool operator<(const Place& o) const { return batch != o.batch ? batch < o.batch : vertex < o.vertex; }
+};
+struct Mark {
+    Place from, to;
+    float x;
+};
+std::vector<Mark> g_marks;
+uint32_t g_marks_util = 0;   // the canvas utility they are of: the conversion itself flushes one of its own
+uint32_t g_mark_util = 0;    // the canvas utility of a function that may mark, while it runs
+bool g_marking = false;
+
+Place Drawn(uint32_t util) {
+    int n = int(R32(util + 0x10));
+    return {std::max(n - 1, 0), n > 0 ? int(R32(R32(util + 0xC) + (n - 1) * 64 + 0x10)) : 0};
+}
+void EndMark() {
+    if (g_marking) g_marks.back().to = Drawn(g_mark_util);
+    g_marking = false;
+}
+void AtScenePoint(uc::ue::ScriptCall& call) {
+    uint32_t canvas = call.Arg<uint32_t>("C");
+    if (!canvas) canvas = call.Arg<uint32_t>("Canvas");
+    uint32_t outer = g_mark_util;
+    g_mark_util = canvas ? R32(canvas + 0xB4) : 0;
+    call.Original();
+    if (g_mark_util) EndMark();
+    g_mark_util = outer;
+}
+const Mark* Marked(Place at) {
+    for (const Mark& m : g_marks)
+        if (!(at < m.from) && at < m.to) return &m;
+    return nullptr;
+}
+
+const bool g_hooked = [] {
+    uc::ue::Hook("Element_TargetReticle", "RenderElement", AtScenePoint);
+    uc::ue::Hook("UCCombo_Sonar", "DrawCombo", AtScenePoint);
+    uc::ue::Hook("UCHUD", "DrawExtra", AtScenePoint);
+    return true;
+}();
+
 // one batch's vertices on the widened canvas; the quads left to spread go to quads
 void Widen(float* v, int count, float width, bool centre, bool spread, Quad* quads, int& nq) {
     if (Quarters(v, count)) {
@@ -176,6 +223,20 @@ X86_FUNC(sub_00099350) {
     to_canvas[12] = -to_screen[12] / to_screen[0];
 }
 
+// PlayerController.WorldToScreen, (script frame, result: x and y on the 640 wide canvas)
+X86_EXTERN_FUNC(__imp__sub_000AE7B0);
+X86_FUNC(sub_000AE7B0) {
+    uint32_t result = R32(ctx.esp + 8);
+    __imp__sub_000AE7B0(ctx, base);
+    if (!g_mark_util || !Wide()) return;
+    EndMark();
+    Place now = Drawn(g_mark_util);
+    if (g_marks_util != g_mark_util) g_marks.clear();
+    g_marks_util = g_mark_util;
+    g_marks.push_back({now, now, *At<float>(result)});
+    g_marking = true;
+}
+
 // The canvas's flush, (canvas utility): 64 byte batches at +0xC, their count at +0x10; +0xC and +0x10 of a batch are
 // its vertices and how many
 X86_EXTERN_FUNC(__imp__sub_00142960);
@@ -194,15 +255,33 @@ X86_FUNC(sub_00142960) {
     bool menu = uc::MenuShown();
     bool spread = !menu && (ret == kHudFlush || ret == kAimFlush);
     bool centre = ret == kMenuFlush || ret == kSplitFlush || (menu && ret == kHudFlush);
+    bool marked = !g_marks.empty() && g_marks_util == util;
     int nq = 0;
     for (int e = 0; e < batches; e++) {
         uint32_t at = R32(list + e * 64 + 0xC);
         int count = int(R32(list + e * 64 + 0x10));
         if (!at || count <= 0) continue;
-        if (wide) Widen(At<float>(at), count, width, centre, spread, quads, nq);
+        if (wide) {
+            // the runs of vertices drawn at a point of the scene, and those between them
+            for (int i = 0; i < count;) {
+                const Mark* mark = marked ? Marked({e, i}) : nullptr;
+                int end = marked ? i + 1 : count;
+                while (end < count && Marked({e, end}) == mark) end++;
+                float* v = At<float>(at) + i * kVertex;
+                if (!mark) Widen(v, end - i, width, centre, spread, quads, nq);
+                else for (int k = 0; k < end - i; k++) v[k * kVertex] += mark->x * (width / kWidth - 1);
+                i = end;
+            }
+        }
         CloseBottomRow(At<float>(at), count);
     }
     bool half = std::fabs(*At<float>(util + 0x60 + 5 * 4)) > 1.5f * 2 / kHeight;  // one of two players'
+    if (marked) {
+        bool marking = g_marking;
+        float x = marking ? g_marks.back().x : 0;
+        g_marks.clear();
+        if (marking) g_marks.push_back({{0, 0}, {0, 0}, x});  // drawn on after this flush
+    }
     if (nq) Spread(quads, nq, width - kWidth, half ? kHalfTouch : kTouch);
     __imp__sub_00142960(ctx, base);
 }
