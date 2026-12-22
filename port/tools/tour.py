@@ -5,7 +5,7 @@ sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from paths import
 import drive_match as D
 import numpy as np
 from PIL import Image,ImageDraw
-ap=argparse.ArgumentParser(); ap.add_argument("name"); ap.add_argument("--secs",type=float,default=25); ap.add_argument("--bots",type=int,default=7); ap.add_argument("--maps",default=""); ap.add_argument("--loops",type=int,default=1); a=ap.parse_args()
+ap=argparse.ArgumentParser(); ap.add_argument("name"); ap.add_argument("--secs",type=float,default=25); ap.add_argument("--bots",type=int,default=7); ap.add_argument("--maps",default=""); ap.add_argument("--loops",type=int,default=1); ap.add_argument("--game",default=""); a=ap.parse_args()
 G=dict(CTF="CTFGame",DM="UCDeathMatch",OD="UCOverflowGame")
 maps=a.maps.split(",") if a.maps else sorted({re.sub(r"(_\w+)?\.LIN$","",f,flags=re.I) for f in os.listdir(R+"assets/XboxMaps") if f.split("-")[0] in G})
 O=B+"runs/"+a.name+"/"; shutil.rmtree(O,ignore_errors=True); os.makedirs(O)
@@ -23,7 +23,7 @@ try:
     while "guest base" not in log() and time.time()-t<90: time.sleep(1)
     time.sleep(12)
     for i,m in enumerate(maps*a.loops):
-        n=len(log()); w("con.txt","open %s?Game=UCGameplay.%s?NumBots=%d?GamepadID=0?PlayersMustBeReady=false?TimeLimit=0?GoalScore=0 "%(m,G[m.split("-")[0]],a.bots)+" "*(i%7))
+        n=len(log()); w("con.txt","open %s?%sNumBots=%d?GamepadID=0?PlayersMustBeReady=false?TimeLimit=0?GoalScore=0 "%(m,"Game=UCGameplay.%s?"%(a.game or G[m.split("-")[0]]) if a.game or m.split("-")[0] in G else "",a.bots)+" "*(i%7))
         t=time.time(); ok=False
         while time.time()-t<15 and p.poll() is None and not ok: ok="uc: console: open "+m in log()[n:]; time.sleep(.3)
         time.sleep(4)

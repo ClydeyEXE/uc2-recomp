@@ -180,6 +180,8 @@ std::vector<Row> GraphicsRows() {
                            {{0, "OFF"}, {2, "2X"}, {4, "4X"}, {8, "8X"}}, 0));
     rows.push_back(Numbers("TEXTURE FILTERING", "KEEPS FLOORS AND WALLS SHARP INTO THE DISTANCE", &s.aniso,
                            {{0, "ORIGINAL"}, {2, "2X"}, {4, "4X"}, {8, "8X"}, {16, "16X"}}, 0));
+    rows.push_back(Numbers("COLOR BLIND MODE", "MAKES COLORS EASIER TO TELL APART", &Opt().colour_blind,
+                           {{0, "OFF"}, {1, "PROTANOPIA"}, {2, "DEUTERANOPIA"}, {3, "TRITANOPIA"}}, 0));
     return rows;
 }
 
