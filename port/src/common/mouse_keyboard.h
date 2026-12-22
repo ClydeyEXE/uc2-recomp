@@ -12,6 +12,7 @@ void Start(void* hwnd);  // window thread, the game window is up
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);  // window thread
 void Join(input::Pad& pad);                 // the held keys onto port 0's pad
 bool TakeMouse(float& dx, float& dy);       // game thread: scaled counts since the last call
+bool Capturing();                         // a row of the settings page waits for a key
 bool KeyboardActive();                      // keyboard or mouse used last, not a controller
 
 struct Action {

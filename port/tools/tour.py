@@ -25,9 +25,8 @@ try:
     for i,m in enumerate(maps*a.loops):
         n=len(log()); w("con.txt","open %s?Game=UCGameplay.%s?NumBots=%d?GamepadID=0?PlayersMustBeReady=false?TimeLimit=0?GoalScore=0 "%(m,G[m.split("-")[0]],a.bots)+" "*(i%7))
         t=time.time(); ok=False
-        while time.time()-t<40 and p.poll() is None:
-            if re.search(r"open D:\\XboxMaps\\"+re.escape(m)+r"\b",log()[n:],re.I) or re.search(r"XboxMaps\\"+re.escape(m),log()[n:],re.I): ok=True; break
-            time.sleep(.5)
+        while time.time()-t<15 and p.poll() is None and not ok: ok="uc: console: open "+m in log()[n:]; time.sleep(.3)
+        time.sleep(4)
         time.sleep(5)
         for _ in range(5): w("pad.txt","100"); time.sleep(.15); w("pad.txt","0"); time.sleep(.7)
         q=len(frames()); t=time.time()
@@ -37,7 +36,7 @@ try:
         if p.poll() is not None: bad.append(m); print(m,"GAME ENDED %x"%(p.returncode&0xffffffff),flush=True); break
         f=np.sort(frames()[q:,1]); h=D.find_window(p.pid); im=D.grab_window(h) if h else None
         if im is not None: shots.append((m,im.convert("RGB").resize((320,240))))
-        print("%-20s %s fps %.0f 1%% %.1f worst %s mem %.0f MB errors %d"%(m,"" if ok else "MAP NOT SEEN",1000/f.mean(),f[int(len(f)*.99):].mean(),f[-3:].round(0),mem(),log()[n:].count("[error]")),flush=True)
+        print("%-20s %s fps %.0f 1%% %.1f worst %s mem %.0f MB errors %d"%(m,"" if ok else "COMMAND NOT TAKEN",1000/f.mean(),f[int(len(f)*.99):].mean(),f[-3:].round(0),mem(),log()[n:].count("[error]")),flush=True)
 finally:
     if p.poll() is None: p.kill()
 c=8; s=Image.new("RGB",(c*320,max(1,-(-len(shots)//c))*240)); d=ImageDraw.Draw(s)

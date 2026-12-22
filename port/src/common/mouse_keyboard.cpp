@@ -146,7 +146,6 @@ bool Down(int vk) {
     }
     return GetAsyncKeyState(vk) < 0;
 }
-bool Capturing() { return GetTickCount64() - g_capture_ms < kCaptureMs; }
 
 void Clip(bool on) {
     static bool clipped = false;
@@ -260,7 +259,7 @@ void Join(input::Pad& p) {
     }
     pause_held = pause;
     if (menu) {
-        if (Down(VK_RETURN)) p.analog[0] = 0xFF, p.buttons |= 1u << (kStart - 8), used = true;  // Start: the title screen
+        if (Down(VK_RETURN) && !Down(VK_MENU)) p.analog[0] = 0xFF, p.buttons |= 1u << (kStart - 8), used = true;  // Start: the title screen
         if (Down(VK_LBUTTON)) p.analog[0] = 0xFF, used = true;
         if (Down(VK_BACK) || Down(VK_RBUTTON)) p.analog[1] = 0xFF, used = true;
         if (Down(kWheelUp)) p.buttons |= 1;
@@ -292,6 +291,8 @@ bool TakeMouse(float& dx, float& dy) {
     dy = float(Opt().invert_mouse ? y : -y) * s;
     return true;
 }
+
+bool Capturing() { return GetTickCount64() - g_capture_ms < kCaptureMs; }
 
 bool KeyboardActive() { return g_keyboard; }
 

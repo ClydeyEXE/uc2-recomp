@@ -24,6 +24,11 @@ void uc::ConsoleTick(X86Context& ctx) {
     while (!command.empty() && command.back() == ' ') command.pop_back();
     if (command.starts_with("open "))  // the console's own open is not in this build
         uc::ue::Invoke(ctx, uc::ue::LocalPlayer(), "ClientTravel", {{"URL", command.substr(5)}});
+    else if (command == "ammo")
+        for (const char* kind : {"EnergyAmmo", "ExplosiveAmmo"}) {
+            uint32_t pawn = uc::ue::Get<uint32_t>(uc::ue::LocalPlayer(), "Pawn");
+            uc::ue::Set(pawn, (std::string(kind) + "Amount").c_str(), uc::ue::Get<float>(pawn, (std::string("Max") + kind).c_str()));
+        }
     else
         uc::ue::Invoke(ctx, uc::ue::LocalPlayer(), "ConsoleCommand", {{"Command", command}});
 }

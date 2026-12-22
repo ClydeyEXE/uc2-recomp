@@ -102,6 +102,18 @@ constexpr uint32_t kApplyDisplay = WM_APP + 1;  // the host's, main.cpp
 
 bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
     if (msg == WM_CREATE || msg == kApplyDisplay) MoveToMonitor(hwnd);
+    // F11 or Alt+Enter: a window, or the whole screen as it was before
+    static app::DisplayMode whole = app::DisplayMode::Borderless;
+    bool first = !(lp & 0x40000000);
+    if (first && ((msg == WM_KEYDOWN && wp == VK_F11) || (msg == WM_SYSKEYDOWN && wp == VK_RETURN)) && !keys::Capturing()) {
+        app::DisplayMode& mode = app::Get().display_mode;
+        if (mode != app::DisplayMode::Windowed) whole = mode;
+        mode = mode == app::DisplayMode::Windowed ? whole : app::DisplayMode::Windowed;
+        app::Save();
+        app::ApplyDisplay();
+        *result = 0;
+        return true;
+    }
     return keys::Message(hwnd, msg, wp, lp, result);
 }
 
@@ -113,9 +125,9 @@ void Rumble(int port, uint16_t& left, uint16_t& right) {
 }  // namespace uc
 
 const app::GameInfo app::kGame = {
-    .title = L"UC2 A/B prototype",
-    .short_title = L"UC2 A/B",
-    .name = L"UC2AB",
+    .title = L"Unreal Championship 2: The Liandri Conflict",
+    .short_title = L"Unreal Championship 2",
+    .name = L"UC2Recomp",
     .log = "game",
     .settings = "settings.toml",
     .splash = L"splash",

@@ -83,8 +83,26 @@ void Spread(Quad* q, int n, float extra) {
     }
 }
 
+// four mirrored quarters of the screen, meeting in its middle: the sniper scope, which stays round in the middle
+bool Quarters(const float* v, int count) {
+    if (count != 16) return false;
+    auto is = [](float a, float b) { return std::fabs(a - b) < 1; };
+    int middles = 0;
+    for (int i = 0; i < count; i++) {
+        float x = v[i * kVertex], y = v[i * kVertex + 1];
+        if (!(is(x, 0) || is(x, kWidth / 2) || is(x, kWidth)) || !(is(y, 0) || is(y, kHeight / 2) || is(y, kHeight)))
+            return false;
+        middles += is(x, kWidth / 2) && is(y, kHeight / 2);
+    }
+    return middles == 4;
+}
+
 // one batch's vertices on the widened canvas; the quads left to spread go to quads
 void Widen(float* v, int count, float width, bool centre, bool spread, Quad* quads, int& nq) {
+    if (Quarters(v, count)) {
+        for (int i = 0; i < count; i++) v[i * kVertex] += (width - kWidth) * 0.5f;
+        return;
+    }
     for (int i = 0; i < count; i++)  // the old right edge: full width bars, fades and tints
         if (v[i * kVertex] >= kWidth - 1.5f && v[i * kVertex] <= kWidth + 0.5f) v[i * kVertex] = width;
     if (centre) {

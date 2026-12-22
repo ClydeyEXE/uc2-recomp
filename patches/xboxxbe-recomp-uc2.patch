@@ -56,7 +56,7 @@ index a9ad5ad..b13698d 100644
              FlashWindow(hwnd, TRUE);
              return 0;
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..6bd3471 100644
+index cdd9cdb..74e8ab3 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -10,6 +10,8 @@
@@ -68,7 +68,24 @@ index cdd9cdb..6bd3471 100644
  #include <chrono>
  #include <csignal>
  #include <cwchar>
-@@ -220,21 +222,62 @@ uint32_t RefreshRate() {
+@@ -107,8 +109,15 @@ void ApplyNow() {
+     if (s.display_mode == DisplayMode::Windowed) {
+         RECT r{0, 0, LONG(out.width), LONG(out.height)};
+         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+-        int w = r.right - r.left, h = r.bottom - r.top;
+         const RECT& a = mi.rcWork;
++        // a resolution as large as the desktop is shown smaller, so the window's edges and title can be reached
++        double room_w = a.right - a.left, room_h = a.bottom - a.top;
++        if (r.right - r.left > room_w || r.bottom - r.top > room_h) {
++            double k = 0.85 * std::min(room_w / out.width, room_h / out.height);
++            r = {0, 0, LONG(out.width * k), LONG(out.height * k)};
++            AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
++        }
++        int w = r.right - r.left, h = r.bottom - r.top;
+         SetWindowLongPtrW(g_hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | visible);
+         SetWindowPos(g_hwnd, HWND_NOTOPMOST, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - h) / 2, w, h,
+                      SWP_FRAMECHANGED);
+@@ -220,21 +229,62 @@ uint32_t RefreshRate() {
  
  }  // namespace
  
