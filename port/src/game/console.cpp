@@ -27,15 +27,20 @@ static void GoToNode(X86Context& ctx, const char* text) {
     uc::ue::Call(ctx, player, "ClientSetLocation", &to, sizeof(to));
 }
 
-// "foe ahead aside": the player to that far in front of and beside the first other one, who is held there
+// "foe ahead aside": the player to that far in front of and beside the first opponent, who is held there
 static void GoToFoe(X86Context& ctx, const char* text) {
     float ahead = 600, aside = 0;
     std::sscanf(text, "%f %f", &ahead, &aside);
     uint32_t player = uc::ue::LocalPlayer(), pawn = uc::ue::Get<uint32_t>(player, "Pawn"), foe = 0;
+    auto team = [](uint32_t p) {
+        uint32_t info = uc::ue::Get<uint32_t>(p, "PlayerReplicationInfo");
+        return info ? uc::ue::Get<uint32_t>(info, "Team") : 0u;
+    };
     for (uint32_t i = 0; i < uc::ue::ObjectCount() && !foe; i++) {
         uint32_t o = uc::ue::Object(i);
         if (o && o != pawn && uc::ue::IsA(o, "Pawn") && uc::ue::Get<uint32_t>(o, "Controller") &&
-            uc::ue::Get<uint32_t>(o, "Controller") != player && uc::ue::Get<int>(o, "Health") > 0)
+            uc::ue::Get<uint32_t>(o, "Controller") != player && uc::ue::Get<int>(o, "Health") > 0 &&
+            (!team(pawn) || team(o) != team(pawn)))
             foe = o;
     }
     if (!foe || !pawn) return;

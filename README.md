@@ -75,7 +75,7 @@ whole screen.
 | Display | Monitor, display mode, resolution, aspect ratio (up to 21:9), vertical sync, NVIDIA Reflex (on cards that have it), frame limit, FPS counter |
 | Graphics | Presets, render resolution, brightness with a picture to set it by, field of view, anti-aliasing, texture filtering, color blind modes |
 | Controls | Mouse sensitivity, invert mouse, vibration, key bindings |
-| Game | Skip intros |
+| Game | Skip intros, menu animations (normal, fast or off) |
 
 With a G-Sync or FreeSync display, leave vertical sync off and set the frame limit to Match Monitor.
 
