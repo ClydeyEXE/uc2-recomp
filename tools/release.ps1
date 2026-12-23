@@ -72,7 +72,8 @@ This program is MIT licensed; see LICENSE. Its source: $origin/tree/$Version
 
 It is built on XboxXBE-Recomp (https://github.com/TGP482/XboxXBE-Recomp) and has parts adapted from
 BLACK-XBERecomp by the same author, both MIT licensed; see licenses/XboxXBE-Recomp.txt. The libraries built into it
-(toml++, Dear ImGui, SDL) are in licenses/libraries.txt.
+(toml++, Dear ImGui, SDL) are in licenses/libraries.txt, which also covers the DirectX Shader Compiler; this release
+does not include that one.
 
 Unreal Championship 2 and Unreal are trademarks of Epic Games; Xbox is a trademark of Microsoft.
 "@
