@@ -3259,7 +3259,7 @@ index 470aa49..aa1ded1 100644
 +    return 1;
 +}
 diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
-index 33ac3ba..1439a4a 100644
+index 33ac3ba..0470037 100644
 --- a/runtime/xdk/dsound.cpp
 +++ b/runtime/xdk/dsound.cpp
 @@ -10,6 +10,9 @@
@@ -3280,7 +3280,7 @@ index 33ac3ba..1439a4a 100644
  constexpr uint32_t kEarLength = 64;  // past the longest interaural delay, 31 samples
  
  // gain of each row on each mix bin
-@@ -224,6 +228,21 @@ struct Gains {
+@@ -224,7 +228,41 @@ struct Gains {
      float bin[kRows][kBins];
  };
  
@@ -3299,10 +3299,30 @@ index 33ac3ba..1439a4a 100644
 +    }
 +};
 +
++// UC2 diagnostic, UC_SOUNDS: a file with a line for every sound that ends: when it started and ended, its size, a sum of
++// its first bytes (port/tools/sounds.py finds its name by them), and how loud it came out
++struct Heard {
++    double began = -1;
++    uint32_t sum = 0, bytes = 0;
++    float peak = 0, level = 0;  // of what it added to any bin, and its highest gain
++    uint32_t frames = 0;
++};
++std::FILE* SoundLog() {
++    static const char* path = std::getenv("UC_SOUNDS");
++    static std::FILE* f = path ? std::fopen(path, "w") : nullptr;
++    return f;
++}
++double SoundTime() {
++    static const auto start = std::chrono::steady_clock::now();
++    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
++}
++
  struct Voice {
++    Heard log;
      uint32_t obj = 0;
      bool stream = false;
-@@ -246,8 +265,12 @@ struct Voice {
+     int refs = 1;
+@@ -246,8 +284,12 @@ struct Voice {
      std::deque<Packet> packets;
      // levels
      float volume = 1, headroom = 1;
@@ -3315,7 +3335,7 @@ index 33ac3ba..1439a4a 100644
      uint32_t voice_data[14] = {};
      uint8_t nbins = 0, bin[8] = {};
      int32_t bin_mb[32] = {};  // by mix bin
-@@ -257,17 +280,24 @@ struct Voice {
+@@ -257,17 +299,24 @@ struct Voice {
      float room_rolloff = 0;
      std::vector<float> curve;  // rolloff
      bool is3d = false;
@@ -3341,7 +3361,7 @@ index 33ac3ba..1439a4a 100644
      int16_t decoded[2][65 * 8];
  };
  
-@@ -286,6 +316,15 @@ thread_local std::vector<Done> t_flushed;  // run by the STREAM call that flushe
+@@ -286,6 +335,30 @@ thread_local std::vector<Done> t_flushed;  // run by the STREAM call that flushe
  std::atomic<int64_t> g_pumped{0};          // the last DirectSoundDoWork, steady ms
  bool g_started = false;
  uint32_t g_ds = 0;
@@ -3349,6 +3369,21 @@ index 33ac3ba..1439a4a 100644
 +// milliseconds: gone from one sample to the next, it clicks
 +float g_left[kBins] = {};
 +constexpr float kLeftDecay = 0.985f;  // a sample
++void LogEnd(Voice& v, const char* how) {
++    if (!SoundLog() || v.log.began < 0) return;
++    std::fprintf(SoundLog(), "%.3f %.3f %s %s bytes %u sum %08X rate %u ch %u frames %u peak %.4f gain %.4f volume %.4f headroom %.3f 3d %d loop %d\n",
++                 v.log.began, SoundTime(), v.stream ? "stream" : "buffer", how, v.log.bytes, v.log.sum, v.rate, v.channels,
++                 v.log.frames, v.log.peak, v.log.level, v.volume, v.headroom, int(v.is3d || v.use_data), int(v.looping));
++    std::fflush(SoundLog());
++    v.log = {};
++}
++void LogStart(Voice& v, uint32_t data, uint32_t bytes) {
++    if (!SoundLog()) return;
++    LogEnd(v, "again");
++    uint32_t sum = 2166136261u;
++    for (uint32_t i = 0; data && i < std::min(bytes, 256u); i++) sum = (sum ^ static_cast<const uint8_t*>(HostPtr(data))[i]) * 16777619u;
++    v.log.began = SoundTime(), v.log.sum = sum, v.log.bytes = bytes;
++}
 +void LeaveOff(Voice& v) {
 +    if (!v.heard) return;
 +    for (uint32_t b = 0; b < kBins; b++) g_left[b] += v.last[b];
@@ -3357,7 +3392,7 @@ index 33ac3ba..1439a4a 100644
  // IDirectSound_SetMixBinHeadroom: the voice processor halves a bin per step, 1 for every bin but the last by default
  uint8_t g_bin_headroom[kBins] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
-@@ -343,13 +382,13 @@ void DecodeBlock(const uint8_t* b, int ch, int16_t* out) {
+@@ -343,13 +416,13 @@ void DecodeBlock(const uint8_t* b, int ch, int16_t* out) {
  const int16_t* DecodedBlock(Voice& v, int64_t at) {
      for (uint8_t k = 0; k < 2; k++) {
          if (v.block[k] != at) continue;
@@ -3374,7 +3409,7 @@ index 33ac3ba..1439a4a 100644
      return v.decoded[k];
  }
  
-@@ -421,7 +460,9 @@ Gains SlotGains(const Voice& v) {
+@@ -421,7 +494,9 @@ Gains SlotGains(const Voice& v) {
          for (uint32_t s = k * per; s < (k + 1) * per && s < n; s++) {
              uint32_t b = bin[s];
              float level = Db(v.bin_mb[b]) * v.volume * v.headroom;
@@ -3385,7 +3420,7 @@ index 33ac3ba..1439a4a 100644
              g.bin[ChannelOfSlot(v, k, s)][b] += level;
          }
      }
-@@ -521,7 +562,9 @@ float Attenuation(const Voice& v, float dist) {
+@@ -521,7 +596,9 @@ float Attenuation(const Voice& v, float dist) {
  // DS3DVOICEDATA dwords: mB levels, pitch, I3DL2 levels and degrees
  constexpr uint32_t kDataDistance = 1;
  constexpr uint32_t kDataCone = 2;
@@ -3396,7 +3431,7 @@ index 33ac3ba..1439a4a 100644
  constexpr uint32_t kDataCentre = 6;
  constexpr uint32_t kDataDirect = 7;
  constexpr uint32_t kDataRoom = 8;
-@@ -529,16 +572,18 @@ constexpr uint32_t kDataPitch = 9;
+@@ -529,16 +606,18 @@ constexpr uint32_t kDataPitch = 9;
  constexpr uint32_t kDataAzimuth = 10;
  constexpr uint32_t kDataElevation = 11;
  
@@ -3420,7 +3455,7 @@ index 33ac3ba..1439a4a 100644
      return at;
  }
  
-@@ -595,12 +640,35 @@ void SplitEars(Gains& g) {
+@@ -595,12 +674,35 @@ void SplitEars(Gains& g) {
      }
  }
  
@@ -3457,7 +3492,23 @@ index 33ac3ba..1439a4a 100644
      if (!dsp::Loaded()) RouteWithoutImage(v, g);
      // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
      for (auto& row : g.bin) {
-@@ -712,51 +780,181 @@ std::optional<Cursor> BufferFrame(Voice& v) {
+@@ -649,6 +751,7 @@ float EarAt(const Voice& v, float delay) {
+ // a stream goes quiet: the synch hold ends, a started one loses its pause as well
+ void Deactivate(Voice& v) {
+     v.sync = false;
++    LogEnd(v, "quiet");
+     if (v.active) v.active = v.paused = v.ending = false;
+ }
+ 
+@@ -696,6 +799,7 @@ std::optional<Cursor> BufferFrame(Voice& v) {
+         if (!v.looping || end <= start) {
+             v.playing = false;
+             v.pos = 0;
++            LogEnd(v, "ended");
+             return std::nullopt;
+         }
+         v.pos = start + std::fmod(v.pos - start, double(end - start));
+@@ -712,51 +816,186 @@ std::optional<Cursor> BufferFrame(Voice& v) {
      return at;
  }
  
@@ -3586,8 +3637,13 @@ index 33ac3ba..1439a4a 100644
              lane.gain += lane.step;
 -            frame[lane.bin] += row[lane.row] * lane.gain;
 +            v.last[lane.bin] += row[lane.row] * lane.gain;
-         }
++        }
 +        for (uint32_t b = 0; b < kBins; b++) frame[b] += v.last[b];
++        if (SoundLog()) {
++            for (float x : v.last) v.log.peak = std::max(v.log.peak, std::fabs(x));
++            for (const Lane& lane : lanes) v.log.level = std::max(v.log.level, lane.gain);
++            v.log.frames++;
+         }
 +        v.heard = true;
          v.pos += rate;
      }
@@ -3647,7 +3703,7 @@ index 33ac3ba..1439a4a 100644
  }
  
  void Render(float* out, uint32_t frames) {
-@@ -764,15 +962,26 @@ void Render(float* out, uint32_t frames) {
+@@ -764,15 +1003,26 @@ void Render(float* out, uint32_t frames) {
      bins.assign(size_t(frames) * kBins, 0.0f);
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      for (auto& [obj, v] : g_voices) {
@@ -3675,7 +3731,7 @@ index 33ac3ba..1439a4a 100644
  }
  
  int64_t NowMs() {
-@@ -816,10 +1025,43 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+@@ -816,10 +1066,43 @@ void ReadFormat(Voice& v, uint32_t wfx) {
      if (v.tag != 1 && v.tag != 0x69) LOG_FIRST(8, "dsound: format tag %X not supported", v.tag);
  }
  
@@ -3721,7 +3777,7 @@ index 33ac3ba..1439a4a 100644
      uint32_t n = std::min<uint32_t>(R32(mixbins), 8), pairs = R32(mixbins + 4);
      for (uint32_t i = 0; i < n; i++) {
          v.bin[i] = R32(pairs + i * 8) & 31;
-@@ -908,6 +1150,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
+@@ -908,6 +1191,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
      v.obj = obj;
      uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
      ReadFormat(v, R32(desc + 12));
@@ -3730,7 +3786,7 @@ index 33ac3ba..1439a4a 100644
      SetBinsArg(v, R32(desc + 16));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1228,6 +1472,7 @@ BUFFER(Release, 1) {
+@@ -1228,6 +1513,7 @@ BUFFER(Release, 1) {
      if (--v.refs > 0) return uint32_t(v.refs);
      if (v.owned) mem::FreeContiguous(v.owned);
      uint32_t obj = v.obj;
@@ -3738,7 +3794,7 @@ index 33ac3ba..1439a4a 100644
      g_voices.erase(obj);
      mem::FreeSystem(obj);
      return 0;
-@@ -1235,6 +1480,7 @@ BUFFER(Release, 1) {
+@@ -1235,6 +1521,7 @@ BUFFER(Release, 1) {
  BUFFER(Unlock, 5) { return 0; }
  BUFFER(SetBufferData, 3) {
      if (a[1] == v.data && a[2] == v.bytes) return 0;
@@ -3746,7 +3802,7 @@ index 33ac3ba..1439a4a 100644
      // the library frees its own memory, and makes it again for a size with no data
      if (v.owned && v.owned != a[1]) {
          mem::FreeContiguous(v.owned);
-@@ -1249,6 +1495,7 @@ BUFFER(SetBufferData, 3) {
+@@ -1249,19 +1536,23 @@ BUFFER(SetBufferData, 3) {
      return 0;
  }
  BUFFER(Play, 4) {
@@ -3754,7 +3810,23 @@ index 33ac3ba..1439a4a 100644
      v.has_gain = false;  // a new sound does not ramp from the last one's levels
      v.playing = true;
      v.looping = a[3] & 1;
-@@ -1300,6 +1547,7 @@ BUFFER(GetCurrentPosition, 3) {
+     if (a[3] & 2) v.pos = 0;
+     v.sync = a[3] & 4;
++    LogStart(v, v.data ? v.data + v.play_start : 0, v.play_len);
+     return 0;
+ }
+ BUFFER(Stop, 1) {
++    LogEnd(v, "stopped");
+     v.playing = false;
+     return 0;
+ }
+ // (this, time low, time high, flags): stops now, the release envelope is not reproduced
+ BUFFER(StopEx, 4) {
++    LogEnd(v, "stopped");
+     v.playing = false;
+     return 0;
+ }
+@@ -1300,6 +1591,7 @@ BUFFER(GetCurrentPosition, 3) {
      return 0;
  }
  BUFFER(SetCurrentPosition, 2) {
@@ -3762,7 +3834,7 @@ index 33ac3ba..1439a4a 100644
      v.pos = FramesOf(v, a[1]);
      return 0;
  }
-@@ -1323,7 +1571,10 @@ BUFFER(SetFrequency, 2) {
+@@ -1323,7 +1615,10 @@ BUFFER(SetFrequency, 2) {
      v.freq = a[1];
      return 0;
  }
@@ -3774,7 +3846,7 @@ index 33ac3ba..1439a4a 100644
  BUFFER(SetHeadroom, 2) {
      v.headroom = Db(-int32_t(a[1]));
      return 0;
-@@ -1374,7 +1625,11 @@ BUFFER(SetRolloffCurve, 4) {
+@@ -1374,7 +1669,11 @@ BUFFER(SetRolloffCurve, 4) {
      for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.curve.push_back(F32(R32(a[1] + i * 4)));
      return 0;
  }
@@ -3787,7 +3859,7 @@ index 33ac3ba..1439a4a 100644
  BUFFER(AddRef, 1) { return uint32_t(++v.refs); }
  BUFFER(GetVoiceProperties, 2) {
      WriteVoiceProps(v, a[1]);
-@@ -1419,6 +1674,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
+@@ -1419,6 +1718,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
      ReadFormat(v, R32(desc + 8));
      v.callback = R32(desc + 12);
      v.context = R32(desc + 16);
@@ -3795,7 +3867,7 @@ index 33ac3ba..1439a4a 100644
      SetBinsArg(v, R32(desc + 20));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1474,6 +1730,7 @@ STREAM(Release, 1) {
+@@ -1474,6 +1774,7 @@ STREAM(Release, 1) {
      if (--v.refs > 0) return uint32_t(v.refs);
      FlushStream(v);
      uint32_t obj = v.obj;
@@ -3803,7 +3875,19 @@ index 33ac3ba..1439a4a 100644
      g_voices.erase(obj);
      mem::FreeSystem(obj);
      return 0;
-@@ -1535,8 +1792,14 @@ STREAM(SetFrequency, 2) {
+@@ -1497,7 +1798,10 @@ STREAM(Process, 3) {
+     if (pk.completed_ptr) W32(pk.completed_ptr, 0);
+     if (pk.status_ptr) W32(pk.status_ptr, kPacketPending);
+     v.packets.push_back(pk);
+-    if (!v.active) v.has_gain = false;  // after going quiet a stream starts its levels fresh
++    if (!v.active) {
++        v.has_gain = false;  // after going quiet a stream starts its levels fresh
++        LogStart(v, pk.data, pk.size);
++    }
+     v.active = true;
+     v.ending = false;
+     return 0;
+@@ -1535,8 +1839,14 @@ STREAM(SetFrequency, 2) {
      v.freq = a[1];
      return 0;
  }

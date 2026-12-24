@@ -20,13 +20,14 @@ void uc::ViewProbe(X86Context& ctx) {
         return at ? ue::At<int>(o + at) : nullptr;
     };
     int *p = turn(player), *t = turn(target);
-    std::fprintf(f, "%d %.3f state %s target %s interp %d %d scene %s rot %d %d target %d %d fov %.1f lock %X pawn %d\n", frame++,
+    std::fprintf(f, "%d %.3f state %s target %s interp %d %d scene %s rot %d %d target %d %d fov %.1f lock %X pawn %d on %s\n", frame++,
                  ue::Get<float>(level, "TimeSeconds"), ue::NameText(ue::Invoke(ctx, player, "GetStateName")),
                  target ? ue::Name(ue::Class(target)) : "-", ue::GetBool(player, "bInterpolating"),
                  target ? ue::GetBool(target, "bInterpolating") : 0,
                  pawn && ue::Get<uint32_t>(pawn, "CurrentSceneManager") ? ue::Name(ue::Get<uint32_t>(pawn, "CurrentSceneManager")) : "-",
                  p ? p[0] & 65535 : 0, p ? p[1] & 65535 : 0, t ? t[0] & 65535 : 0, t ? t[1] & 65535 : 0,
                  ue::Get<float>(player, "FOVAngle"),
-                 ue::Get<uint32_t>(player, "MasterHijackKey"), pawn != 0);
+                 ue::Get<uint32_t>(player, "MasterHijackKey"), pawn != 0,
+                 ue::GetBool(player, "bIsLocked") ? "locked" : ue::GetBool(player, "bWantsToLock") ? "wants" : "free");
     if (frame % 30 == 0) std::fflush(f);
 }

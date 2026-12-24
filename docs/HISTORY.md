@@ -192,3 +192,7 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     thread, and one of its lists ended up pointing at itself. The level is now a lock (`kernel::SetIrql`). The freeze did not come back on
     demand in either build: this rests on the damaged list being the timer's own, and on the lock having held a second
     thread off in a tour of all maps, once, at a map change ("dispatch level: two threads at once" in the log).
+35. **Short sounds were silent: locking on, letting go, the countdown and more.** The bug of entry 20, which the new port did not
+    carry the fix for, so v0.6.0 has it: a sound of one packet was dropped because reads finish before they return. 102 of
+    the game's 7212 waves are that short, but they are played often: in scripted fights 394 of 832 sounds started were such, and
+    none without the fix (`port/src/game/short_sounds.cpp`). `UC_SOUNDS` with `port/tools/sounds.py` lists what played.
