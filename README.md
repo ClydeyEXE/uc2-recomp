@@ -82,6 +82,10 @@ whole screen.
 
 With a G-Sync or FreeSync display, leave vertical sync off and set the frame limit to Match Monitor.
 
+### The first start
+The first start, and the first after some updates, prepares the graphics from your copy of the game, so the picture does
+not stutter in play. It takes a few seconds, or up to a minute on a slow PC. You can close it: the next start goes on.
+
 ### Updating
 Unzip the new release over the old one, or to a new folder. RecompLauncher updates the game from its own page. Your
 saves are kept, and so is your choice of game.

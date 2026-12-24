@@ -179,4 +179,5 @@ const app::GameInfo app::kGame = {
         uc::ImportSettings();
         uc::ImportSaves();
     },
+    .vertex_programs = {"XboxVertexShaders/VertexShaders.xvs"},
 };

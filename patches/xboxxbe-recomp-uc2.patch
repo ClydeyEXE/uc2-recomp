@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 5295a3a..4a1e2b7 100644
+index 5295a3a..4e4a483 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -30,6 +30,7 @@ struct Settings {
@@ -26,7 +26,18 @@ index 5295a3a..4a1e2b7 100644
  // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
  // image (.iso), which it mounts as D:; false after telling the player what is missing
  struct GameFiles {
-@@ -84,6 +88,17 @@ void FinishHandover();  // any thread but the window thread's: opens the game wi
+@@ -69,6 +73,10 @@ std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
+ // the recompiled code, <exe>.dll, built from the game in assets when missing or out of date (game_code.cpp) and
+ // loaded; false after telling the player why the game cannot start, or when they chose not to start it yet
+ bool PrepareGameCode(const GameFiles& game);
++// compiles the shaders of shaders.list the renderer has not stored yet, behind a progress window; false when the player
++// closed it. The window stays up for ClosePreparing, so the game window comes to the front in its place
++bool PrepareShaders(const GameFiles& game);  // window thread
++void ClosePreparing();                       // window thread
+ int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
+ void* Window();  // HWND
+ // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window
+@@ -84,6 +92,17 @@ void FinishHandover();  // any thread but the window thread's: opens the game wi
  // held around ImGui: the window thread's messages and the renderer's frame
  std::recursive_mutex& UiLock();
  
@@ -44,7 +55,7 @@ index 5295a3a..4a1e2b7 100644
  // what the game repo defines once
  struct Option {  // a setting in the settings file, flag or value
      const char* key;
-@@ -115,10 +130,36 @@ struct GameInfo {
+@@ -115,10 +134,37 @@ struct GameInfo {
      std::vector<std::pair<const char*, const char*>> releases;
      float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
      bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
@@ -67,6 +78,7 @@ index 5295a3a..4a1e2b7 100644
 +    // to end with 0
 +    int (*find_game)(GameFiles& game) = nullptr;
 +    void (*early)() = nullptr;  // after the log opens, before the settings load
++    std::vector<const char*> vertex_programs = {};  // the game's files with vertex programs besides the xbe, for PrepareShaders
  };
  extern const GameInfo kGame;
  
@@ -115,7 +127,7 @@ index a9ad5ad..72e03da 100644
              FlashWindow(hwnd, TRUE);
              return 0;
 diff --git a/runtime/app/main.cpp b/runtime/app/main.cpp
-index cdd9cdb..b0be2f8 100644
+index cdd9cdb..5965157 100644
 --- a/runtime/app/main.cpp
 +++ b/runtime/app/main.cpp
 @@ -10,6 +10,8 @@
@@ -234,7 +246,7 @@ index cdd9cdb..b0be2f8 100644
  }
  
  }  // namespace app
-@@ -261,14 +313,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+@@ -261,15 +313,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
      std::string log = app::kGame.log;
      if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
@@ -255,9 +267,21 @@ index cdd9cdb..b0be2f8 100644
 +        return 1;
 +    }
      if (!app::PrepareGameCode(game)) return 1;
++    if (!app::PrepareShaders(game)) return logx::Flush(), 0;
  
      bool splash = app::OpenSplash(), handover = app::StartHandover();
-@@ -304,12 +362,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+ 
+@@ -290,7 +349,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
+     } else if (!splash) {
+         app::ApplyNow();
+         ShowWindow(app::g_hwnd, SW_SHOW);
++        SetForegroundWindow(app::g_hwnd);
+     }
++    app::ClosePreparing();
+ 
+     IMGUI_CHECKVERSION();
+     ImGui::CreateContext();
+@@ -304,12 +365,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
      std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
      if (app::Instance())
          SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
@@ -273,6 +297,239 @@ index cdd9cdb..b0be2f8 100644
      MSG msg;
      while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
          TranslateMessage(&msg);
+diff --git a/runtime/app/prepare_shaders.cpp b/runtime/app/prepare_shaders.cpp
+new file mode 100644
+index 0000000..ab556d1
+--- /dev/null
++++ b/runtime/app/prepare_shaders.cpp
+@@ -0,0 +1,227 @@
++// The first start compiles the title's shaders, so none is compiled in the middle of a match. shaders.list beside the
++// executable says what they are made from (gpu/shader_setups.h), the player's own game has the vertex programs, and the
++// results go to the renderer's shaders.cache. Without a list, or for a shader it lacks, the renderer compiles at the
++// first draw.
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#include <d3dcompiler.h>
++#include <wrl/client.h>
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <fstream>
++#include <mutex>
++#include <thread>
++#include <unordered_set>
++
++#include "app/app.h"
++#include "core/log.h"
++#include "gpu/shader_setups.h"
++#include "gpu/shader_store.h"
++#include "kernel/disc.h"
++
++namespace app {
++
++namespace {
++
++namespace fs = std::filesystem;
++using Clock = std::chrono::steady_clock;
++
++constexpr COLORREF kBackground = RGB(10, 11, 10), kText = RGB(227, 232, 219), kDim = RGB(145, 153, 138);
++constexpr COLORREF kBarEmpty = RGB(28, 33, 26), kBarFull = RGB(145, 158, 130);
++constexpr auto kWindowAfter = std::chrono::milliseconds(300);  // less work than this shows none
++constexpr char kDone = 'L';  // the stage of a store's entry that says a list was gone through
++
++HWND g_window = nullptr;
++std::atomic<size_t> g_done{0};
++size_t g_total = 0;
++std::atomic<bool> g_cancel{false};
++
++std::vector<uint8_t> ReadAll(const fs::path& path) {
++    std::ifstream f(path, std::ios::binary);
++    return f ? std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {}) : std::vector<uint8_t>();
++}
++
++double Ms(Clock::time_point since) { return std::chrono::duration<double, std::milli>(Clock::now() - since).count(); }
++
++// the list and the executable that made sources of it: another of either goes through the list again
++uint64_t Stamp(const std::vector<uint8_t>& list) {
++    wchar_t exe[MAX_PATH];
++    GetModuleFileNameW(nullptr, exe, MAX_PATH);
++    WIN32_FILE_ATTRIBUTE_DATA a{};
++    GetFileAttributesExW(exe, GetFileExInfoStandard, &a);
++    uint32_t id[3] = {a.nFileSizeLow, a.ftLastWriteTime.dwLowDateTime, a.ftLastWriteTime.dwHighDateTime};
++    return gpu::Hash(list.data(), list.size(), gpu::Hash(id, sizeof(id)));
++}
++
++int Unit() { return MulDiv(10, GetDpiForWindow(g_window), 96); }
++
++void Paint(HDC dc, const RECT& all) {
++    int unit = Unit();
++    auto fill = [&](const RECT& r, COLORREF c) {
++        HBRUSH b = CreateSolidBrush(c);
++        FillRect(dc, &r, b);
++        DeleteObject(b);
++    };
++    auto line = [&](RECT r, const std::wstring& text, COLORREF c) {
++        SetTextColor(dc, c);
++        DrawTextW(dc, text.c_str(), int(text.size()), &r, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
++    };
++    fill(all, kBackground);
++    SetBkMode(dc, TRANSPARENT);
++    size_t percent = g_total ? g_done * 100 / g_total : 100;
++    RECT row{unit, unit, all.right - unit, unit * 3};
++    line(row, L"Preparing the graphics, so the game runs smoothly.", kText);
++    OffsetRect(&row, 0, unit * 2);
++    line(row, L"This happens once, and again after some updates.", kDim);
++    RECT bar{unit, row.bottom + unit / 2, all.right - unit, row.bottom + unit * 3 / 2};
++    fill(bar, kBarEmpty);
++    bar.right = bar.left + LONG((bar.right - bar.left) * percent / 100);
++    fill(bar, kBarFull);
++    row = {unit, bar.bottom + unit / 2, all.right - unit, bar.bottom + unit * 5 / 2};
++    line(row, std::to_wstring(percent) + L"%", kDim);
++}
++
++LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
++    if (msg == WM_CLOSE) return g_cancel = true, 0;
++    if (msg == WM_ERASEBKGND) return 1;
++    if (msg == WM_PAINT && g_window) {
++        PAINTSTRUCT ps;
++        HDC dc = BeginPaint(hwnd, &ps);
++        RECT all;
++        GetClientRect(hwnd, &all);
++        HDC memory = CreateCompatibleDC(dc);  // painted off screen, so the bar does not flicker
++        HBITMAP bitmap = CreateCompatibleBitmap(dc, all.right, all.bottom);
++        HGDIOBJ old = SelectObject(memory, bitmap);
++        HGDIOBJ font = SelectObject(memory, reinterpret_cast<HFONT>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)));
++        Paint(memory, all);
++        BitBlt(dc, 0, 0, all.right, all.bottom, memory, 0, 0, SRCCOPY);
++        SelectObject(memory, font);
++        SelectObject(memory, old);
++        DeleteObject(bitmap);
++        DeleteDC(memory);
++        EndPaint(hwnd, &ps);
++        return 0;
++    }
++    return DefWindowProcW(hwnd, msg, wp, lp);
++}
++
++void OpenWindow() {
++    HINSTANCE inst = GetModuleHandleW(nullptr);
++    WNDCLASSEXW wc{sizeof(wc)};
++    wc.lpfnWndProc = WndProc;
++    wc.hInstance = inst;
++    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
++    wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));  // IDC_ARROW
++    std::wstring name = std::wstring(kGame.name) + L"Shaders";
++    wc.lpszClassName = name.c_str();
++    RegisterClassExW(&wc);
++    UINT dpi = GetDpiForSystem();
++    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
++    RECT r{0, 0, MulDiv(480, dpi, 96), MulDiv(100, dpi, 96)};
++    AdjustWindowRectExForDpi(&r, style, FALSE, 0, dpi);
++    int w = r.right - r.left, h = r.bottom - r.top;
++    g_window = CreateWindowExW(0, name.c_str(), kGame.title, style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
++                               (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
++    if (!g_window) return;
++    NONCLIENTMETRICSW metrics{sizeof(metrics)};
++    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi);
++    SetWindowLongPtrW(g_window, GWLP_USERDATA, LONG_PTR(CreateFontIndirectW(&metrics.lfMessageFont)));
++    ShowWindow(g_window, SW_SHOW);
++    SetForegroundWindow(g_window);
++}
++
++void Pump() {
++    if (g_window) InvalidateRect(g_window, nullptr, FALSE);
++    MSG msg;
++    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
++        TranslateMessage(&msg);
++        DispatchMessageW(&msg);
++    }
++}
++
++// all but what is stored, on every processor but one; each is stored as it is done, so a stopped start is not lost
++void CompileAll(const std::vector<gpu::setups::Source>& todo) {
++    std::atomic<size_t> next{0};
++    std::atomic<uint32_t> working{0};
++    std::mutex store;
++    auto work = [&] {
++        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++        for (size_t i; !g_cancel && (i = next++) < todo.size(); g_done++) {
++            const gpu::setups::Source& s = todo[i];
++            Microsoft::WRL::ComPtr<ID3DBlob> code, error;
++            HRESULT hr = D3DCompile(s.text.data(), s.text.size(), nullptr, nullptr, nullptr, s.entry.c_str(),
++                                    s.profile.c_str(), gpu::setups::kCompileFlags, 0, &code, &error);
++            if (FAILED(hr)) {
++                LOGE("shaders: %s compile failed: %s", s.profile.c_str(),
++                     error ? static_cast<const char*>(error->GetBufferPointer()) : "?");
++                continue;
++            }
++            std::lock_guard lock(store);
++            gpu::shaderstore::Add(s.hash, s.profile[0], code->GetBufferPointer(), code->GetBufferSize());
++        }
++        working--;
++    };
++    uint32_t threads = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 2, 65) - 1;
++    threads = uint32_t(std::min<size_t>(threads, todo.size()));
++    std::vector<std::thread> pool;
++    working = threads;
++    for (uint32_t i = 0; i < threads; i++) pool.emplace_back(work);
++    for (auto began = Clock::now(); working; Sleep(15)) {
++        if (!g_window && Clock::now() - began > kWindowAfter) OpenWindow();
++        Pump();
++    }
++    for (std::thread& t : pool) t.join();
++}
++
++}  // namespace
++
++bool PrepareShaders(const GameFiles& game) {
++    if (Get().renderer != Renderer::D3D11 || Instance() > 1) return true;
++    std::vector<uint8_t> list = ReadAll(ExeDir() / "shaders.list");
++    if (list.empty()) return true;
++    auto began = Clock::now();
++    uint64_t stamp = Stamp(list);
++    std::unordered_set<uint64_t> have;
++    bool done = false;
++    gpu::shaderstore::Load([&](uint64_t key, char stage, const void*, size_t) {
++        if (stage == kDone) done |= key == stamp;
++        else have.insert(key);
++    });
++    if (done) return true;
++    gpu::setups::Programs files;
++    for (const char* name : kGame.vertex_programs) {
++        std::vector<uint8_t> bytes = ReadAll(game.dir / name);
++        std::string on_disc = name;
++        std::replace(on_disc.begin(), on_disc.end(), '/', '\\');
++        if (const kernel::Disc* disc = kernel::MountedDisc(); bytes.empty() && disc) disc->Load(on_disc, bytes);
++        files.push_back(std::move(bytes));
++    }
++    files.push_back(game.xbe);
++    gpu::g_reversed_depth = true;  // as the Direct3D 11 renderer sets it
++    size_t missing = 0;
++    std::vector<gpu::setups::Source> todo = gpu::setups::Sources(list, files, missing);
++    size_t listed = todo.size();
++    std::erase_if(todo, [&](const gpu::setups::Source& s) { return have.count(s.hash) != 0; });
++    double read = Ms(began);
++    g_total = todo.size();
++    if (!todo.empty()) CompileAll(todo);
++    if (!g_cancel) gpu::shaderstore::Add(stamp, kDone, "", 1);
++    LOGR("Shaders: %zu listed, %zu compiled in %.1f s, %zu without their program (list read in %.0f ms)", listed,
++         g_done.load(), (Ms(began) - read) / 1000, missing, read);
++    return !g_cancel;
++}
++
++void ClosePreparing() {
++    if (!g_window) return;
++    DeleteObject(reinterpret_cast<HFONT>(GetWindowLongPtrW(g_window, GWLP_USERDATA)));
++    DestroyWindow(std::exchange(g_window, nullptr));
++}
++
++}  // namespace app
 diff --git a/runtime/app/settings.cpp b/runtime/app/settings.cpp
 index 97de023..2ebfe89 100644
 --- a/runtime/app/settings.cpp
@@ -325,7 +582,7 @@ index a739de7..c182a94 100644
      LOGR("OS: %s", OsVersion().c_str());
      SYSTEM_INFO si{};
 diff --git a/runtime/audio/xaudio2.cpp b/runtime/audio/xaudio2.cpp
-index 97b6437..be22e7d 100644
+index 97b6437..0815fd3 100644
 --- a/runtime/audio/xaudio2.cpp
 +++ b/runtime/audio/xaudio2.cpp
 @@ -1,3 +1,5 @@
@@ -346,6 +603,15 @@ index 97b6437..be22e7d 100644
          XAUDIO2_BUFFER xb{};
          xb.AudioBytes = kFrames * kChannels * sizeof(float);
          xb.pAudioData = reinterpret_cast<const BYTE*>(b);
+@@ -241,6 +248,8 @@ void StartOutput(std::function<void(float*, uint32_t)> render) {
+     std::future<void> known = opened.get_future();
+     std::thread([render, opened = std::move(opened)]() mutable {
+         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++        // 30 ms are queued: behind a busy processor's other threads the mix comes late, and the sound breaks up
++        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+         std::optional<Output> out = Open();
+         opened.set_value();
+         if (!out) LOGE("audio: XAudio2 unavailable, no sound");
 diff --git a/runtime/core/log.cpp b/runtime/core/log.cpp
 index 7e6507d..248df38 100644
 --- a/runtime/core/log.cpp
@@ -422,7 +688,7 @@ index f09a483..6f41463 100644
      virtual void Flush() = 0;
      virtual void SetGamma(const uint8_t* ramp /*3 x 256*/) = 0;
 diff --git a/runtime/gpu/backend_common.cpp b/runtime/gpu/backend_common.cpp
-index a8851e5..1094464 100644
+index a8851e5..c310731 100644
 --- a/runtime/gpu/backend_common.cpp
 +++ b/runtime/gpu/backend_common.cpp
 @@ -267,6 +267,23 @@ DXGI_FORMAT HostFormat(Host h) {
@@ -449,7 +715,50 @@ index a8851e5..1094464 100644
  uint32_t GuestPitch(uint32_t width) { return (width * 4 + 63) & ~63u; }
  
  uint64_t MemSig(uint32_t data, uint32_t total) {
-@@ -679,9 +696,9 @@ State SpriteStageZero(const State& s) {
+@@ -425,14 +442,35 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
+     return vkey;
+ }
+ 
++setups::VertexSetup MakeVertexSetup(const State& s, const Assembled& a, const DrawShaders& sh) {
++    setups::VertexSetup v;
++    v.program = sh.prog ? s.vs->hash : 0;
++    v.decode = a.decode;
++    v.regs = a.regs;
++    v.quad = sh.quad;
++    v.sprite = sh.sprite;
++    v.pretransformed = !sh.prog && a.pretransformed;
++    v.fixed = sh.fk;
++    return v;
++}
++
++static std::string VertexText(const setups::VertexSetup& v, const std::vector<uint32_t>& program) {
++    uint16_t regs = uint16_t(v.regs);
++    if (!v.program) return FixedVertexHlsl(regs, v.pretransformed, v.decode, v.fixed);
++    std::string src = VertexProgramHlsl(program, regs, v.decode);
++    // without c-37 the positions are the console's own, half a pixel right and down of every other draw here
++    if (!ReadsViewportOffset(program)) src = UnoffsetHlsl(std::move(src));
++    return v.sprite ? SpriteSizeHlsl(std::move(src)) : src;
++}
++
++std::string VertexSource(const setups::VertexSetup& v, const std::vector<uint32_t>& program) {
++    std::string src = ReversedDepthHlsl(VertexText(v, program));
++    return v.quad ? QuadHlsl(std::move(src)) : src;
++}
++
+ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
+-    if (sh.prog) {
+-        std::string src = VertexProgramHlsl(s.vs->program, a.regs, a.decode);
+-        // without c-37 the positions are the console's own, half a pixel right and down of every other draw here
+-        if (!ReadsViewportOffset(s.vs->program)) src = UnoffsetHlsl(std::move(src));
+-        return sh.sprite ? SpriteSizeHlsl(std::move(src)) : src;
+-    }
+-    return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
++    static const std::vector<uint32_t> kNone;
++    return VertexText(MakeVertexSetup(s, a, sh), sh.prog ? s.vs->program : kNone);
+ }
+ 
+ void KeyBlend(const State& s, PsoKey& k) {
+@@ -679,9 +717,9 @@ State SpriteStageZero(const State& s) {
  
  // a guest rect scaled to the target and clamped to it
  RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1) {
@@ -462,7 +771,7 @@ index a8851e5..1094464 100644
  }
  
  GuestRect ReadGuestRect(uint32_t rects, uint32_t i) {
-@@ -766,17 +783,17 @@ float RenderTargetShift(const State&, const DrawShaders&, float target_scale) {
+@@ -766,17 +804,17 @@ float RenderTargetShift(const State&, const DrawShaders&, float target_scale) {
  }
  
  // viewport covers the target, the guest viewport is in the shader; the scissor clips to it in w x h host pixels
@@ -486,7 +795,7 @@ index a8851e5..1094464 100644
      }
      return {std::clamp<LONG>(x0, 0, LONG(w)), std::clamp<LONG>(y0, 0, LONG(h)), std::clamp<LONG>(x1, 0, LONG(w)),
              std::clamp<LONG>(y1, 0, LONG(h))};
-@@ -881,7 +898,7 @@ void StartCapture(CaptureLog& cap) {
+@@ -881,7 +919,7 @@ void StartCapture(CaptureLog& cap) {
      char stamp[32];
      snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
      std::error_code ec;
@@ -496,10 +805,18 @@ index a8851e5..1094464 100644
      cap.file = _wfopen((cap.dir / "frame.txt").c_str(), L"w");
      cap.i = cap.rt = 0;
 diff --git a/runtime/gpu/backend_common.h b/runtime/gpu/backend_common.h
-index 2828eac..6bd8efa 100644
+index 2828eac..0c450cb 100644
 --- a/runtime/gpu/backend_common.h
 +++ b/runtime/gpu/backend_common.h
-@@ -245,6 +245,7 @@ void Color(uint32_t argb, float* o);
+@@ -23,6 +23,7 @@
+ #include "core/diag.h"
+ #include "gpu/backend.h"
+ #include "gpu/pass_hlsl.h"
++#include "gpu/shader_setups.h"
+ #include "gpu/shaders.h"
+ #include "gpu/target.h"
+ #include "gpu/texture.h"
+@@ -245,6 +246,7 @@ void Color(uint32_t argb, float* o);
  uint32_t CmpFunc(uint32_t v);
  DXGI_FORMAT HostFormat(Host h);
  uint8_t ShadowDepthKind(uint32_t format);
@@ -507,7 +824,7 @@ index 2828eac..6bd8efa 100644
  uint32_t GuestPitch(uint32_t width);
  uint32_t SimpleState(const State& s, uint32_t method);
  TexKind TextureKind(const TextureDesc& d);
-@@ -259,7 +260,7 @@ bool LatchTargetWrite(WriteLatch& latch, TargetBase& t);
+@@ -259,12 +261,15 @@ bool LatchTargetWrite(WriteLatch& latch, TargetBase& t);
  std::vector<uint8_t> LatchCpuChanges(TargetBase& t);
  uint64_t TargetMapKey(uint32_t data, bool depth);
  RECT ScaledRect(const TargetBase& t, int x0, int y0, int x1, int y1);
@@ -516,8 +833,16 @@ index 2828eac..6bd8efa 100644
  
  // shaders and pipeline keys
  DrawShaders ClassifyShaders(const State& s, const Assembled& a, uint32_t count);
+ void EnsureProgramHash(const State& s);
+ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh);
++setups::VertexSetup MakeVertexSetup(const State& s, const Assembled& a, const DrawShaders& sh);
++// the whole vertex shader of a setup, depth reversed; program: its words, unused by fixed function
++std::string VertexSource(const setups::VertexSetup& v, const std::vector<uint32_t>& program);
+ std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh);
+ std::string SpriteHlsl();
+ void KeyBlend(const State& s, PsoKey& k);
 diff --git a/runtime/gpu/d3d11.cpp b/runtime/gpu/d3d11.cpp
-index 1c8b616..05d9851 100644
+index 1c8b616..2a8e823 100644
 --- a/runtime/gpu/d3d11.cpp
 +++ b/runtime/gpu/d3d11.cpp
 @@ -32,6 +32,8 @@
@@ -688,15 +1013,47 @@ index 1c8b616..05d9851 100644
  void D3D11Backend::CreateBuffers() {
      D3D11_BUFFER_DESC bd{};
      bd.Usage = D3D11_USAGE_DYNAMIC;
-@@ -707,6 +753,7 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
+@@ -688,18 +734,16 @@ void D3D11Backend::WriteConstants(ID3D11Buffer* b, const void* p, size_t n) {
+ }
+ 
+ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
+-    // one source can hold several entry points
+-    uint64_t profile_seed = Hash(profile, std::strlen(profile));
+-    uint64_t entry_seed = Hash(entry, std::strlen(entry), profile_seed);
+-    hash = Hash(src.data(), src.size(), entry_seed);
++    hash = setups::SourceHash(src, entry, profile);
+     auto it = blobs_.find(hash);
+     if (it != blobs_.end()) return it->second.Get();
+     ComPtr<ID3DBlob> code;
+     ComPtr<ID3DBlob> err;
+     PerfScope perf_compile{g_perf.compile};
++    auto began = PerfClock::now();
+     g_perf.shaders++;
+     HRESULT hr = D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, entry, profile,
+-                            D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
++                            setups::kCompileFlags, 0, &code, &err);
+     if (FAILED(hr)) {
+         LOGE("d3d11: %s compile failed: %s", profile, err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
+         LOGE("%s", src.c_str());
+@@ -707,6 +751,8 @@ ID3DBlob* D3D11Backend::Compile(const std::string& src, const char* entry, const
          return nullptr;
      }
      blobs_[hash] = code;
++    LOGI("d3d11: compiled %s %016llX in %.1f ms, %zu shaders", profile, (unsigned long long)hash, PerfMs(began), blobs_.size());
 +    shaderstore::Add(hash, profile[0], code->GetBufferPointer(), code->GetBufferSize());
      return code.Get();
  }
  
-@@ -784,6 +831,7 @@ Target* D3D11Backend::FindTarget(const Surface& s, bool depth) {
+@@ -716,6 +762,8 @@ const Pass* D3D11Backend::EnsurePass(uint64_t key, const char* hlsl, const char*
+     if (it != passes_.end()) return it->second.vs ? &it->second : nullptr;
+     Pass& p = passes_[key];
+     uint64_t h;
++    setups::Record(vs_entry, "vs_5_0", hlsl);
++    setups::Record(ps_entry, "ps_5_0", hlsl);
+     ID3DBlob* vs = Compile(hlsl, vs_entry, "vs_5_0", h);
+     ID3DBlob* ps = Compile(hlsl, ps_entry, "ps_5_0", h);
+     if (!vs || !ps) return nullptr;
+@@ -784,6 +832,7 @@ Target* D3D11Backend::FindTarget(const Surface& s, bool depth) {
      auto it = targets_.find(SizedTargetKey(data, depth, gw, gh));
      if (it == targets_.end() || it->second.gw != gw || it->second.gh != gh) return nullptr;
      UpdateTargetUsed(data);
@@ -704,7 +1061,7 @@ index 1c8b616..05d9851 100644
      return &it->second;
  }
  
-@@ -797,7 +845,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -797,7 +846,10 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
      uint64_t key = SizedTargetKey(data, depth, gw, gh);
      UpdateTargetUsed(data);
      auto it = targets_.find(key);
@@ -716,7 +1073,7 @@ index 1c8b616..05d9851 100644
      if (it != targets_.end()) {
          if (bound_rt_ == &it->second || bound_ds_ == &it->second) bound_rt_ = bound_ds_ = nullptr;
          targets_.erase(it);
-@@ -810,19 +861,71 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
+@@ -810,19 +862,71 @@ Target* D3D11Backend::EnsureTarget(const Surface& s, bool depth) {
      g_perf.targets++;
      t.data = data;
      t.bytes = depth ? gw * gh * 4 : GuestPitch(gw) * gh;
@@ -790,7 +1147,7 @@ index 1c8b616..05d9851 100644
  }
  
  // the target's views, cleared as a new Direct3D 12 target starts
-@@ -836,12 +939,24 @@ bool D3D11Backend::CreateTargetViews(Target& t) {
+@@ -836,12 +940,24 @@ bool D3D11Backend::CreateTargetViews(Target& t) {
          dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
          if (FAILED(dev_->CreateDepthStencilView(t.res.Get(), &dv, &t.dsv))) return false;
          sv.Format = kDepthRead;
@@ -816,7 +1173,7 @@ index 1c8b616..05d9851 100644
      }
      return SUCCEEDED(dev_->CreateShaderResourceView(t.res.Get(), &sv, &t.srv));
  }
-@@ -876,6 +991,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
+@@ -876,6 +992,7 @@ ComPtr<ID3D11ShaderResourceView> D3D11Backend::CreatePixelTexture(const std::vec
  // CPU pixels of a color surface into its host target, scaled
  void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
      g_perf.rtups++;
@@ -824,7 +1181,7 @@ index 1c8b616..05d9851 100644
      TextureDesc d;
      if (!Describe(s.header, d) || Format(d.format).depth) return;
      std::vector<uint8_t> px;
-@@ -892,6 +1008,7 @@ void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
+@@ -892,6 +1009,7 @@ void D3D11Backend::UploadTarget(Target& t, const Surface& s) {
      ComPtr<ID3D11ShaderResourceView> tex = CreatePixelTexture(px, pitch, d.width, d.height);
      if (!tex) return;
      SetBlitTarget(t.rtv.Get(), t.w, t.h);
@@ -832,7 +1189,7 @@ index 1c8b616..05d9851 100644
      float uv[4] = {0, 0, 1, 1};
      Blit(tex.Get(), uv, {.alpha = true, .mul = 1 / t.range, .rtv = t.fmt, .over = over});
      t.epoch = DirtyEpoch(t.data);
-@@ -905,6 +1022,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
+@@ -905,6 +1023,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
          if (FAILED(dev_->CreateTexture2D(&td, nullptr, &t.fb))) return nullptr;
          dev_->CreateShaderResourceView(t.fb.Get(), nullptr, &t.fb_srv);
      }
@@ -840,7 +1197,7 @@ index 1c8b616..05d9851 100644
      ctx_->CopyResource(t.fb.Get(), t.res.Get());
      return t.fb_srv.Get();
  }
-@@ -912,7 +1030,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
+@@ -912,7 +1031,7 @@ ID3D11ShaderResourceView* D3D11Backend::Feedback(Target& t) {
  float D3D11Backend::TargetScale() const {
      const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
      if (!t || !t->gw) return 1;
@@ -849,7 +1206,7 @@ index 1c8b616..05d9851 100644
  }
  
  constexpr uint64_t kDepthCopyKey = ~0ull;  // DepthCopy's shaders in passes_
-@@ -935,7 +1053,9 @@ bool D3D11Backend::DepthCopy(const State& s) {
+@@ -935,7 +1054,9 @@ bool D3D11Backend::DepthCopy(const State& s) {
      Target& dst = di->second;
      Target& src = si->second;
      if (cap_.file) fprintf(cap_.file, "%04u depth copy %08X to %08X\n", cap_.i++, src.data, dst.data);
@@ -859,7 +1216,7 @@ index 1c8b616..05d9851 100644
      bound_rt_ = bound_ds_ = nullptr;
      SetFullViewport(dst.w, dst.h);
      ID3D11ShaderResourceView* view = src.srv.Get();
-@@ -951,13 +1071,14 @@ bool D3D11Backend::DepthCopy(const State& s) {
+@@ -951,13 +1072,14 @@ bool D3D11Backend::DepthCopy(const State& s) {
  bool D3D11Backend::BindTargets(const State& s) {
      Target* rt = EnsureTarget(s.rt, false);
      Target* ds = s.rs[kRsZEnable] || s.rs[kRsStencilEnable] ? EnsureTarget(s.zs, true) : nullptr;
@@ -876,7 +1233,20 @@ index 1c8b616..05d9851 100644
      if (rt != bound_rt_ || ds != bound_ds_) {
          ID3D11RenderTargetView* rtv = rt ? rt->rtv.Get() : nullptr;
          ctx_->OMSetRenderTargets(rt ? 1 : 0, rt ? &rtv : nullptr, ds ? ds->dsv.Get() : nullptr);
-@@ -1016,6 +1137,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
+@@ -975,8 +1097,10 @@ void D3D11Backend::EnsureVertexShader(const State& s, const Assembled& a, DrawSh
+         sh.vh = vit->second;
+         return;
+     }
+-    std::string src = ReversedDepthHlsl(VertexHlsl(s, a, sh));
+-    sh.vs_code = Compile(sh.quad ? QuadHlsl(std::move(src)) : src, "main", "vs_5_0", sh.vh);
++    static const std::vector<uint32_t> kNone;
++    setups::VertexSetup v = MakeVertexSetup(s, a, sh);
++    setups::Record(v);
++    sh.vs_code = Compile(VertexSource(v, sh.prog ? s.vs->program : kNone), "main", "vs_5_0", sh.vh);
+     shader_src_[sh.vkey] = sh.vh;
+ }
+ 
+@@ -1016,6 +1140,7 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
                                                            DrawTextures& stages) {
      TexInfo& info = stages.info[stage];
      if (&t == draw_ds_) return nullptr;
@@ -884,7 +1254,7 @@ index 1c8b616..05d9851 100644
      bool feedback = &t == draw_rt_;
      stages.rt[stage] = true;
      info.flags |= kTexTarget;
-@@ -1027,13 +1149,14 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
+@@ -1027,13 +1152,14 @@ ID3D11ShaderResourceView* D3D11Backend::BindTargetTexture(const State& s, int st
      info.kind = kTex2D;
      // a pass shrinking it averages each tap over a console texel, else upscaled taps skip texels and ghost
      Target* rt = FindTarget(s.rt, false);
@@ -900,7 +1270,7 @@ index 1c8b616..05d9851 100644
      if (t.depth) info.shadow = ShadowDepthKind(d.format);
      return t.srv.Get();
  }
-@@ -1070,11 +1193,20 @@ ID3D11ShaderResourceView* D3D11Backend::BindGuestTexture(const State& s, int sta
+@@ -1070,11 +1196,20 @@ ID3D11ShaderResourceView* D3D11Backend::BindGuestTexture(const State& s, int sta
              tx.sig = sig;
              UploadTexture(tx, d, p, colours);
              tx.pack_gen = 0;
@@ -922,7 +1292,7 @@ index 1c8b616..05d9851 100644
      stages.levels[stage] = drawn.levels;
      if (fi.depth) info.shadow = ShadowDepthKind(d.format);
      return drawn.srv.Get();
-@@ -1216,6 +1348,45 @@ void D3D11Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
+@@ -1216,6 +1351,45 @@ void D3D11Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
      dev_->CreateShaderResourceView(r.res.Get(), nullptr, &r.srv);
  }
  
@@ -968,7 +1338,15 @@ index 1c8b616..05d9851 100644
  // sets sh.ph and sh.ps_code, compiling the shader on a cache miss
  void D3D11Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
      // pixel shaders share the map with vertex shaders, the salt keeps their keys apart
-@@ -1436,14 +1607,15 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
+@@ -1225,6 +1399,7 @@ void D3D11Backend::EnsurePixelShader(const PixelKey& pk, DrawShaders& sh) {
+         sh.ph = pit->second;
+         return;
+     }
++    setups::Record(pk);
+     sh.ps_code = Compile(PixelHlsl(pk), "main", "ps_5_0", sh.ph);
+     shader_src_[sh.pkey ^ kPixelKeySalt] = sh.ph;
+ }
+@@ -1436,14 +1611,15 @@ void D3D11Backend::SetViewportScissor(const State& s, uint32_t gw) {
      float H = float(bound_rt_ ? bound_rt_->h : bound_ds_->h);
      D3D11_VIEWPORT vp{0, 0, W, H, 0, 1};
      ctx_->RSSetViewports(1, &vp);
@@ -986,7 +1364,7 @@ index 1c8b616..05d9851 100644
          g_perf.overflow++;
          D3D11_BUFFER_DESC bd{size, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER, 0, 0, 0};
          D3D11_SUBRESOURCE_DATA init{p, 0, 0};
-@@ -1470,6 +1642,13 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+@@ -1470,6 +1646,13 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
      ID3D11Buffer* raw[16];
      UINT strides[16];
      UINT offsets[16];
@@ -1000,7 +1378,7 @@ index 1c8b616..05d9851 100644
      for (uint32_t i = 0; i < a.buffer_count; i++) {
          const VertexBuffer& b = a.buffers[i];
          offsets[i] = Stream(b.src, b.bytes, 16, bufs[i]);
-@@ -1483,12 +1662,65 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
+@@ -1483,12 +1666,65 @@ void D3D11Backend::DrawGeometry(const Assembled& a) {
          return;
      }
      ComPtr<ID3D11Buffer> ib;
@@ -1068,7 +1446,7 @@ index 1c8b616..05d9851 100644
  void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
      if (SpriteOnStage3(s, prim)) {
          Draw(SpriteStageZero(s), prim, start, count, indices);
-@@ -1548,11 +1780,68 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
+@@ -1548,11 +1784,68 @@ void D3D11Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
      }
      SetTextureViewsAndSamplers(s, a, stages);
      SetViewportScissor(s, size.w);
@@ -1137,7 +1515,7 @@ index 1c8b616..05d9851 100644
  }
  
  void D3D11Backend::CaptureTextures(const State& s, const DrawTextures& stages) {
-@@ -1593,7 +1882,7 @@ void D3D11Backend::EndCountedDraw(uint32_t query) {
+@@ -1593,7 +1886,7 @@ void D3D11Backend::EndCountedDraw(uint32_t query) {
  float D3D11Backend::SamplesPerPixel() const {
      const Target* t = bound_rt_ ? bound_rt_ : bound_ds_;
      if (!t || !t->gw || !t->gh) return 1;
@@ -1146,7 +1524,7 @@ index 1c8b616..05d9851 100644
  }
  
  // reports whose queries the GPU has finished, in order, written as the console's GPU writes them: time, count, then 0
-@@ -1670,6 +1959,7 @@ void D3D11Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
+@@ -1670,6 +1963,7 @@ void D3D11Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
      } else {
          ctx_->ClearRenderTargetView(t.rtv.Get(), col);
      }
@@ -1154,7 +1532,7 @@ index 1c8b616..05d9851 100644
      t.drawn = true;
  }
  
-@@ -1708,8 +1998,15 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
+@@ -1708,8 +2002,15 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
      PerfScope perf_clear{g_perf.clear};
      if (cap_.file) {
          CapStep(s.rt);
@@ -1172,7 +1550,7 @@ index 1c8b616..05d9851 100644
      }
      Target* rt = (flags & kClearTarget) ? EnsureTarget(s.rt, false) : nullptr;
      Target* ds = (flags & (kClearZ | kClearStencil)) ? EnsureTarget(s.zs, true) : nullptr;
-@@ -1721,12 +2018,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
+@@ -1721,12 +2022,13 @@ void D3D11Backend::Clear(const State& s, uint32_t count, const uint8_t* rects, u
  }
  
  // one Blit per rect: for formats or scales that differ
@@ -1189,7 +1567,7 @@ index 1c8b616..05d9851 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1735,7 +2033,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1735,7 +2037,7 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          DrawnRect r{.x0 = 0, .y0 = 0, .x1 = whole_w, .y1 = whole_h};
          if (listed) r = ReadDrawnRect(l.src_rects, l.dst_points, i);
          if (r.x1 <= r.x0 || r.y1 <= r.y0) continue;
@@ -1198,7 +1576,7 @@ index 1c8b616..05d9851 100644
                            0, 1};
          LONG right = std::min(LONG(vp.TopLeftX + vp.Width), LONG(dst_t.w));
          LONG bottom = std::min(LONG(vp.TopLeftY + vp.Height), LONG(dst_t.h));
-@@ -1747,13 +2045,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
+@@ -1747,13 +2049,14 @@ void D3D11Backend::CopyByDraw(const Target& src_t, Target& dst_t, const CopyList
          uint32_t taps = uint32_t(std::ceil(std::max(src_scale / dst_scale, 1.0f) - kTapsSlack));
          Blit(src_t.srv.Get(), uv, {.alpha = true, .taps = taps, .mul = 1 / dst_t.range, .rtv = dst_t.fmt});
      }
@@ -1214,7 +1592,7 @@ index 1c8b616..05d9851 100644
      bool listed = l.count && l.src_rects;
      uint32_t n = listed ? l.count : 1;
      for (uint32_t i = 0; i < n; i++) {
-@@ -1762,15 +2061,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
+@@ -1762,15 +2065,15 @@ void D3D11Backend::CopyByRegion(const Target& src_t, Target& dst_t, const CopyLi
          uint32_t dy = 0;
          if (listed) {
              GuestRect r = ReadGuestRect(l.src_rects, i);
@@ -1233,7 +1611,7 @@ index 1c8b616..05d9851 100644
                  dy = ScaleUnsigned(p.y, dst_scale);
              }
          }
-@@ -1804,8 +2103,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
+@@ -1804,8 +2107,9 @@ void D3D11Backend::Copy(const Surface& src, const Surface& dst, uint32_t count,
      Target* dst_t = EnsureTarget(dst, false);
      if (!dst_t || src_t == dst_t) return;
      CopyList l{.count = count, .src_rects = src_rects, .dst_points = dst_points, .kx = src_kx, .ky = src_ky};
@@ -1245,7 +1623,7 @@ index 1c8b616..05d9851 100644
          CopyByDraw(*src_t, *dst_t, l);
          return;
      }
-@@ -1872,13 +2172,18 @@ void D3D11Backend::UploadGammaRamp() {
+@@ -1872,13 +2176,18 @@ void D3D11Backend::UploadGammaRamp() {
      ramp_dirty_ = false;
      uint8_t bgra[kRampBytes];
      bool identity = true;
@@ -1268,7 +1646,7 @@ index 1c8b616..05d9851 100644
      }
      gamma_ = !identity;
      ctx_->UpdateSubresource(lut_.Get(), 0, nullptr, bgra, kRampBytes, 0);
-@@ -1910,6 +2215,7 @@ void D3D11Backend::RenderUi() {
+@@ -1910,6 +2219,7 @@ void D3D11Backend::RenderUi() {
  }
  
  void D3D11Backend::DrawFrame(Target* t) {
@@ -1276,7 +1654,7 @@ index 1c8b616..05d9851 100644
      float black[4] = {0, 0, 0, 1};
      ctx_->ClearRenderTargetView(bb_rtv_.Get(), black);
      if (hdr_out_ && EnsureOutTargets()) {
-@@ -1978,7 +2284,33 @@ void D3D11Backend::DrawHdr10Frame(Target* t) {
+@@ -1978,7 +2288,33 @@ void D3D11Backend::DrawHdr10Frame(Target* t) {
      ctx_->PSSetShaderResources(0, 2, none);
  }
  
@@ -1310,7 +1688,7 @@ index 1c8b616..05d9851 100644
      constexpr uint64_t kSweepEvery = 60;    // presents between sweeps
      constexpr size_t kTexturesKept = 2048;  // no sweep below this many
      constexpr uint64_t kIdleFrames = 600;
-@@ -2015,10 +2347,16 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2015,10 +2351,16 @@ void D3D11Backend::Present(const Surface& front) {
      ResizeSwap();
      Target* t = EnsureTarget(front, false);
      if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
@@ -1327,7 +1705,7 @@ index 1c8b616..05d9851 100644
      swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
      g_perf.swap += PerfMs(perf_swap);
      // a flip model present unbinds the back buffer
-@@ -2037,15 +2375,21 @@ void D3D11Backend::Present(const Surface& front) {
+@@ -2037,15 +2379,21 @@ void D3D11Backend::Present(const Surface& front) {
  void D3D11Backend::ApplySettings() {
      if (texturedumper::Update()) pack_textures_.clear();
      float want = app::RenderScale(guest_h_);
@@ -1350,7 +1728,7 @@ index 1c8b616..05d9851 100644
      CopySource out{t.res.Get(), nullptr};
      if (t.w != t.gw || t.h != t.gh || t.fmt != kBgra) {
          out.down = Shrink(t.srv.Get(), t.gw, t.gh, o);
-@@ -2120,17 +2464,17 @@ void D3D11Backend::Sync(uint32_t data, uint32_t) {
+@@ -2120,17 +2468,17 @@ void D3D11Backend::Sync(uint32_t data, uint32_t) {
  
  // A NOOVERWRITE lock: the console reads whatever the GPU has finished, so a surface locked every frame gets the newest
  // finished copy (a frame or two old) and the CPU never waits on the GPU; one locked now and then still waits in Sync
@@ -1372,7 +1750,7 @@ index 1c8b616..05d9851 100644
      if (l.px_seq > l.delivered) {
          uint32_t pitch = GuestPitch(l.gw);
          uint8_t* dst = static_cast<uint8_t*>(kernel::HostPtr(data));
-@@ -2214,6 +2558,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
+@@ -2214,6 +2562,7 @@ void D3D11Backend::CapSave(ID3D11ShaderResourceView* srv, uint32_t w, uint32_t h
  }
  
  void D3D11Backend::CapSave(Target& t, const char* name) {
@@ -1380,7 +1758,7 @@ index 1c8b616..05d9851 100644
      CapSave(t.srv.Get(), t.gw, t.gh, t.depth ? 1 : t.range, name);
  }
  
-@@ -2238,6 +2583,7 @@ void D3D11Backend::CapStep(const Surface& rt) {
+@@ -2238,6 +2587,7 @@ void D3D11Backend::CapStep(const Surface& rt) {
  
  void D3D11Backend::SetGamma(const uint8_t* ramp) {
      std::memcpy(ramp_, ramp, sizeof(ramp_));
@@ -1712,6 +2090,190 @@ index d06532d..b4486cd 100644
  
      std::mutex m_;
      std::condition_variable cv_, done_cv_;
+diff --git a/runtime/gpu/shader_setups.cpp b/runtime/gpu/shader_setups.cpp
+new file mode 100644
+index 0000000..ec3742a
+--- /dev/null
++++ b/runtime/gpu/shader_setups.cpp
+@@ -0,0 +1,130 @@
++#include "gpu/shader_setups.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <unordered_map>
++#include <unordered_set>
++
++#include "core/log.h"
++#include "gpu/backend_common.h"
++
++namespace gpu::setups {
++
++namespace {
++
++// a list: the header, then records of a kind, a size and that many bytes. The sizes of the two setups are in the
++// header, so a list of another layout is refused
++struct Header {
++    char magic[4] = {'X', 'S', 'L', '1'};
++    uint32_t vertex = sizeof(VertexSetup), pixel = sizeof(PixelKey), zero = 0;
++};
++struct Part {
++    uint32_t kind, bytes;
++};
++enum : uint32_t { kVertex = 1, kPixel = 2, kText = 3 };
++constexpr uint32_t kInstructionBytes = 16, kMostInstructions = 136;
++
++void Write(uint32_t kind, const void* data, size_t bytes) {
++    static std::FILE* f = [] {
++        const char* path = std::getenv("UC_SHADER_LIST");
++        std::FILE* file = path ? std::fopen(path, "wb") : nullptr;
++        Header h;
++        if (file) std::fwrite(&h, sizeof(h), 1, file);
++        return file;
++    }();
++    static std::unordered_set<uint64_t> seen;
++    if (!f || !seen.insert(Hash(data, bytes, kind)).second) return;
++    Part p{kind, uint32_t(bytes)};
++    std::fwrite(&p, sizeof(p), 1, f);
++    std::fwrite(data, 1, bytes, f);
++    std::fflush(f);
++}
++
++// Every vertex program in the files, by hash: XDK vertex shader functions, a word of the version and the instruction
++// count, then the instructions. Only the wanted are kept
++std::unordered_map<uint64_t, std::vector<uint32_t>> Find(const Programs& files, const std::unordered_set<uint64_t>& want) {
++    std::unordered_map<uint64_t, std::vector<uint32_t>> found;
++    for (const auto& file : files) {
++        for (size_t at = 0; at + 4 <= file.size(); at++) {
++            if (file[at + 1] != 0x20 || file[at + 3] || !file[at + 2] || file[at + 2] > kMostInstructions) continue;
++            size_t bytes = size_t(file[at + 2]) * kInstructionBytes;
++            if (at + 4 + bytes > file.size()) continue;
++            uint64_t hash = Hash(&file[at + 4], bytes) | 1;
++            if (!want.count(hash) || found.count(hash)) continue;
++            std::vector<uint32_t> words(bytes / 4);
++            std::memcpy(words.data(), &file[at + 4], bytes);
++            found.emplace(hash, std::move(words));
++        }
++    }
++    return found;
++}
++
++}  // namespace
++
++bool Recording() {
++    static const bool on = std::getenv("UC_SHADER_LIST") != nullptr;
++    return on;
++}
++
++void Record(const VertexSetup& v) { Write(kVertex, &v, sizeof(v)); }
++void Record(const PixelKey& p) { Write(kPixel, &p, sizeof(p)); }
++void Record(const char* entry, const char* profile, const char* source) {
++    std::string all = std::string(entry) + '\0' + profile + '\0' + source;
++    Write(kText, all.data(), all.size());
++}
++
++uint64_t SourceHash(const std::string& text, const char* entry, const char* profile) {
++    uint64_t profile_seed = Hash(profile, std::strlen(profile));
++    return Hash(text.data(), text.size(), Hash(entry, std::strlen(entry), profile_seed));
++}
++
++std::vector<Source> Sources(const std::vector<uint8_t>& list, const Programs& files, size_t& missing) {
++    std::vector<Source> out;
++    missing = 0;
++    Header want, have;
++    if (list.size() < sizeof(have)) return out;
++    std::memcpy(&have, list.data(), sizeof(have));
++    if (std::memcmp(&have, &want, sizeof(have))) {
++        LOGW("shaders: the list is of another version");
++        return out;
++    }
++    std::vector<VertexSetup> vertex;
++    std::unordered_set<uint64_t> wanted, seen;
++    auto add = [&](std::string text, const char* entry, const char* profile) {
++        uint64_t hash = SourceHash(text, entry, profile);
++        if (seen.insert(hash).second) out.push_back({std::move(text), entry, profile, hash});
++    };
++    for (size_t at = sizeof(have); at + sizeof(Part) <= list.size();) {
++        Part p;
++        std::memcpy(&p, &list[at], sizeof(p));
++        at += sizeof(p);
++        if (p.bytes > list.size() - at) break;
++        const uint8_t* data = list.data() + at;
++        at += p.bytes;
++        if (p.kind == kVertex && p.bytes == sizeof(VertexSetup)) {
++            VertexSetup v;
++            std::memcpy(&v, data, sizeof(v));
++            if (v.program) wanted.insert(v.program);
++            vertex.push_back(v);
++        } else if (p.kind == kPixel && p.bytes == sizeof(PixelKey)) {
++            PixelKey k;
++            std::memcpy(&k, data, sizeof(k));
++            add(PixelHlsl(k), "main", "ps_5_0");
++        } else if (p.kind == kText) {
++            std::string all(reinterpret_cast<const char*>(data), p.bytes);
++            size_t a = all.find('\0'), b = a == all.npos ? a : all.find('\0', a + 1);
++            if (b != all.npos) add(all.substr(b + 1), all.substr(0, a).c_str(), all.substr(a + 1, b - a - 1).c_str());
++        }
++    }
++    auto programs = Find(files, wanted);
++    static const std::vector<uint32_t> kNone;
++    for (const VertexSetup& v : vertex) {
++        auto it = programs.find(v.program);
++        if (v.program && it == programs.end()) missing++;
++        else add(VertexSource(v, v.program ? it->second : kNone), "main", "vs_5_0");
++    }
++    return out;
++}
++
++}  // namespace gpu::setups
+diff --git a/runtime/gpu/shader_setups.h b/runtime/gpu/shader_setups.h
+new file mode 100644
+index 0000000..c533393
+--- /dev/null
++++ b/runtime/gpu/shader_setups.h
+@@ -0,0 +1,42 @@
++#pragma once
++#include <cstdint>
++#include <filesystem>
++#include <functional>
++#include <string>
++#include <vector>
++
++#include "gpu/shaders.h"
++
++// What a title's shaders are made from, so they can be compiled before it first draws with them. A list of setups is
++// recorded from runs of the game (UC_SHADER_LIST); it names a vertex program by its hash, and the program itself is
++// read from the player's own game.
++namespace gpu::setups {
++
++struct VertexSetup {
++    uint64_t program = 0;  // Hash of its words, 0 for the fixed function pipeline
++    uint64_t decode = 0;
++    uint32_t regs = 0;
++    uint8_t quad = 0, sprite = 0, pretransformed = 0, zero = 0;
++    FixedKey fixed;
++};
++
++// the renderer's, for a shader's first use in a run
++bool Recording();
++void Record(const VertexSetup& v);
++void Record(const PixelKey& p);
++void Record(const char* entry, const char* profile, const char* source);  // one of the runtime's own
++
++inline constexpr uint32_t kCompileFlags = 0;  // D3DCOMPILE_OPTIMIZATION_LEVEL1
++
++struct Source {
++    std::string text, entry, profile;
++    uint64_t hash = 0;  // SourceHash
++};
++// Compile's key of a source: one source can hold several entry points
++uint64_t SourceHash(const std::string& text, const char* entry, const char* profile);
++
++using Programs = std::vector<std::vector<uint8_t>>;  // the player's files that hold vertex programs
++// the sources of a list's setups, each once; those whose program is not in the files are left out and counted
++std::vector<Source> Sources(const std::vector<uint8_t>& list, const Programs& files, size_t& missing);
++
++}  // namespace gpu::setups
 diff --git a/runtime/gpu/shader_store.cpp b/runtime/gpu/shader_store.cpp
 new file mode 100644
 index 0000000..2746bed
@@ -1904,11 +2466,117 @@ index 593c5cf..bd6ee80 100644
  
      uint32_t tls = 0;
      if (img.tls_addr) tls = ((img.tls.data_end - img.tls.data_start + img.tls.zero_fill + 15) & ~15u) + 4;
+diff --git a/runtime/kernel/kernel.h b/runtime/kernel/kernel.h
+index 163ea09..bcb0a23 100644
+--- a/runtime/kernel/kernel.h
++++ b/runtime/kernel/kernel.h
+@@ -142,6 +142,9 @@ int32_t ReleaseMutant(Object& o, uint32_t& status);
+ int64_t Now100ns();                           // system time, 100 ns since 1601
+ int64_t ToDeadline(int64_t due_100ns);        // relative or absolute to a steady clock deadline in ns
+ void QueueDpc(uint32_t dpc, uint32_t arg1, uint32_t arg2);
++constexpr uint8_t kDispatchLevel = 2;
++uint8_t CurrentIrql();
++uint8_t SetIrql(uint8_t level);  // returns the level before
+ struct Thread;
+ // apc_routine runs on apc_thread with (apc_context, due low, due high) each time the timer fires
+ void SetTimer(ObjectRef timer, int64_t due, int32_t period_ms, uint32_t dpc, std::shared_ptr<Thread> apc_thread = nullptr,
+diff --git a/runtime/kernel/objects.cpp b/runtime/kernel/objects.cpp
+index 4974985..10820a4 100644
+--- a/runtime/kernel/objects.cpp
++++ b/runtime/kernel/objects.cpp
+@@ -359,6 +359,30 @@ bool g_dpc_thread = false;
+ 
+ }  // namespace
+ 
++// On the console's one processor a thread at dispatch level runs alone, and XACT, the network and the pad libraries guard
++// their lists with nothing else. Here threads do run at once, so the level is a lock.
++namespace {
++std::recursive_timed_mutex g_dispatch_level;
++std::atomic<uint32_t> g_level_waits{0};
++
++void EnterDispatchLevel() {
++    if (g_dispatch_level.try_lock()) return;
++    if (uint32_t n = ++g_level_waits; !(n & (n - 1))) LOGI("dispatch level: two threads at once, %u times", n);
++    while (!g_dispatch_level.try_lock_for(std::chrono::seconds(2))) LOG_FIRST(8, "dispatch level: held for over 2 s");
++}
++}  // namespace
++
++uint8_t CurrentIrql() { return G<uint8_t>(Current()->kpcr + 0x24); }
++
++uint8_t SetIrql(uint8_t level) {
++    uint8_t& irql = G<uint8_t>(Current()->kpcr + 0x24);
++    uint8_t old = irql;
++    if (old < kDispatchLevel && level >= kDispatchLevel) EnterDispatchLevel();
++    irql = level;
++    if (old >= kDispatchLevel && level < kDispatchLevel) g_dispatch_level.unlock();
++    return old;
++}
++
+ void RunDpcs(X86Context& ctx) {
+     for (;;) {
+         std::array<uint32_t, 3> d;
+@@ -371,7 +395,10 @@ void RunDpcs(X86Context& ctx) {
+         uint32_t dpc = d[0];
+         G<uint8_t>(dpc + 2) = 0;  // Inserted
+         uint32_t routine = R32(dpc + 0x0C), context = R32(dpc + 0x10);  // KDPC.DeferredRoutine and DeferredContext
+-        if (routine) CallGuest(ctx, routine, {dpc, context, d[1], d[2]});
++        if (!routine) continue;
++        SetIrql(kDispatchLevel);
++        CallGuest(ctx, routine, {dpc, context, d[1], d[2]});
++        SetIrql(0);
+     }
+ }
+ 
 diff --git a/runtime/kernel/xboxkrnl.cpp b/runtime/kernel/xboxkrnl.cpp
-index 3b24d51..7dbd492 100644
+index 3b24d51..aa8246a 100644
 --- a/runtime/kernel/xboxkrnl.cpp
 +++ b/runtime/kernel/xboxkrnl.cpp
-@@ -1034,7 +1034,18 @@ namespace {
+@@ -56,8 +56,6 @@ void PutAnsi(uint32_t str, const char* text) {
+     W32(str + 4, buf);
+ }
+ 
+-uint8_t& Irql() { return G<uint8_t>(Current()->kpcr + 0x24); }
+-
+ int64_t TimeoutArg(uint32_t ptr) { return ptr ? int64_t(R64(ptr)) : INT64_MAX; }
+ 
+ // KSYSTEM_TIME: readers retry until High1Time equals High2Time
+@@ -190,30 +188,20 @@ KERNEL_EXPORT(122, KeLeaveCriticalRegion, 0) { return 0; }
+ // irql, time
+ 
+ KERNEL_FASTCALL(160, KfRaiseIrql) {
+-    uint8_t old = Irql();
+-    Irql() = uint8_t(ctx.ecx);
+-    return old;
++    return SetIrql(uint8_t(ctx.ecx));
+ }
+ 
+ KERNEL_FASTCALL(161, KfLowerIrql) {
+-    Irql() = uint8_t(ctx.ecx);
++    SetIrql(uint8_t(ctx.ecx));
+     return 0;
+ }
+ 
+-KERNEL_EXPORT(129, KeRaiseIrqlToDpcLevel, 0) {
+-    uint8_t old = Irql();
+-    Irql() = 2;
+-    return old;
+-}
++KERNEL_EXPORT(129, KeRaiseIrqlToDpcLevel, 0) { return SetIrql(kDispatchLevel); }
+ 
+ // one processor: synch level is dispatch level
+-KERNEL_EXPORT(130, KeRaiseIrqlToSynchLevel, 0) {
+-    uint8_t old = Irql();
+-    Irql() = 2;
+-    return old;
+-}
++KERNEL_EXPORT(130, KeRaiseIrqlToSynchLevel, 0) { return SetIrql(kDispatchLevel); }
+ 
+-KERNEL_EXPORT(103, KeGetCurrentIrql, 0) { return Irql(); }
++KERNEL_EXPORT(103, KeGetCurrentIrql, 0) { return CurrentIrql(); }
+ KERNEL_EXPORT(121, KeIsExecutingDpc, 0) { return 0; }
+ 
+ KERNEL_EXPORT(125, KeQueryInterruptTime, 0) {
+@@ -1034,7 +1022,18 @@ namespace {
  constexpr uint32_t kContextBytes = 0x400, kUnwinding = 2, kExitUnwind = 4, kContinueExecution = 0;
  
  uint32_t CallHandler(X86Context& ctx, uint32_t rec, uint32_t frame, uint32_t scratch) {
@@ -1928,7 +2596,7 @@ index 3b24d51..7dbd492 100644
  }
  }  // namespace
  
-@@ -1055,6 +1066,7 @@ KERNEL_EXPORT(302, RtlRaiseException, 1) {
+@@ -1055,6 +1054,7 @@ KERNEL_EXPORT(302, RtlRaiseException, 1) {
      uint32_t scratch = ctx.esp;
      std::memset(HostPtr(scratch), 0, kContextBytes);
      for (uint32_t frame = R32(ctx.fs_base); frame && frame != 0xFFFFFFFF; frame = R32(frame)) {
@@ -1936,7 +2604,7 @@ index 3b24d51..7dbd492 100644
          if (CallHandler(ctx, rec, frame, scratch) == kContinueExecution) {
              ctx.esp = esp;
              return 0;
-@@ -1082,7 +1094,7 @@ KERNEL_EXPORT(312, RtlUnwind, 4) {
+@@ -1082,7 +1082,7 @@ KERNEL_EXPORT(312, RtlUnwind, 4) {
      }
      W32(rec + 4, R32(rec + 4) | kUnwinding | (target ? 0 : kExitUnwind));
      for (uint32_t frame = R32(ctx.fs_base); frame && frame != 0xFFFFFFFF && frame != target; frame = R32(ctx.fs_base)) {
@@ -2591,7 +3259,7 @@ index 470aa49..aa1ded1 100644
 +    return 1;
 +}
 diff --git a/runtime/xdk/dsound.cpp b/runtime/xdk/dsound.cpp
-index 33ac3ba..8940072 100644
+index 33ac3ba..1439a4a 100644
 --- a/runtime/xdk/dsound.cpp
 +++ b/runtime/xdk/dsound.cpp
 @@ -10,6 +10,9 @@
@@ -2647,7 +3315,7 @@ index 33ac3ba..8940072 100644
      uint32_t voice_data[14] = {};
      uint8_t nbins = 0, bin[8] = {};
      int32_t bin_mb[32] = {};  // by mix bin
-@@ -257,6 +280,7 @@ struct Voice {
+@@ -257,17 +280,24 @@ struct Voice {
      float room_rolloff = 0;
      std::vector<float> curve;  // rolloff
      bool is3d = false;
@@ -2655,7 +3323,10 @@ index 33ac3ba..8940072 100644
      uint32_t mode = 0;  // DS3DMODE: 1 head relative, 2 disabled
      float p[3] = {}, min_dist = 1, max_dist = 1e9f;
      Gains gain = {};  // the last block's gains, the next block ramps from them
-@@ -265,6 +289,10 @@ struct Voice {
+     bool has_gain = false;
++    bool heard = false;      // it played to the end of the last block
++    float last[kBins] = {};  // what its last frame added to each bin
+     // a mono 3D voice's interaural delay in samples and its recent samples
      float itd = 0;
      float ear[kEarLength] = {};
      uint32_t ear_pos = 0;
@@ -2665,8 +3336,45 @@ index 33ac3ba..8940072 100644
 +    uint32_t line_pos = 0;
      // ADPCM block cache: the block read last and the one read before it, a frame between two blocks reads both
      int64_t block[2] = {-1, -1};
-     uint8_t last = 0;  // decoded[last] holds block[last]
-@@ -421,7 +449,9 @@ Gains SlotGains(const Voice& v) {
+-    uint8_t last = 0;  // decoded[last] holds block[last]
++    uint8_t recent = 0;  // decoded[recent] holds block[recent]
+     int16_t decoded[2][65 * 8];
+ };
+ 
+@@ -286,6 +316,15 @@ thread_local std::vector<Done> t_flushed;  // run by the STREAM call that flushe
+ std::atomic<int64_t> g_pumped{0};          // the last DirectSoundDoWork, steady ms
+ bool g_started = false;
+ uint32_t g_ds = 0;
++// A sound stopped, paused or ended away from silence leaves its last level behind, which dies away within a few
++// milliseconds: gone from one sample to the next, it clicks
++float g_left[kBins] = {};
++constexpr float kLeftDecay = 0.985f;  // a sample
++void LeaveOff(Voice& v) {
++    if (!v.heard) return;
++    for (uint32_t b = 0; b < kBins; b++) g_left[b] += v.last[b];
++    v.heard = false;
++}
+ // IDirectSound_SetMixBinHeadroom: the voice processor halves a bin per step, 1 for every bin but the last by default
+ uint8_t g_bin_headroom[kBins] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                                  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+@@ -343,13 +382,13 @@ void DecodeBlock(const uint8_t* b, int ch, int16_t* out) {
+ const int16_t* DecodedBlock(Voice& v, int64_t at) {
+     for (uint8_t k = 0; k < 2; k++) {
+         if (v.block[k] != at) continue;
+-        v.last = k;
++        v.recent = k;
+         return v.decoded[k];
+     }
+-    uint8_t k = v.last ^ 1;  // the slot not read last
++    uint8_t k = v.recent ^ 1;  // the slot not read last
+     DecodeBlock(static_cast<const uint8_t*>(HostPtr(uint32_t(at))), std::min<int>(v.channels, 8), v.decoded[k]);
+     v.block[k] = at;
+-    v.last = k;
++    v.recent = k;
+     return v.decoded[k];
+ }
+ 
+@@ -421,7 +460,9 @@ Gains SlotGains(const Voice& v) {
          for (uint32_t s = k * per; s < (k + 1) * per && s < n; s++) {
              uint32_t b = bin[s];
              float level = Db(v.bin_mb[b]) * v.volume * v.headroom;
@@ -2677,7 +3385,7 @@ index 33ac3ba..8940072 100644
              g.bin[ChannelOfSlot(v, k, s)][b] += level;
          }
      }
-@@ -521,7 +551,9 @@ float Attenuation(const Voice& v, float dist) {
+@@ -521,7 +562,9 @@ float Attenuation(const Voice& v, float dist) {
  // DS3DVOICEDATA dwords: mB levels, pitch, I3DL2 levels and degrees
  constexpr uint32_t kDataDistance = 1;
  constexpr uint32_t kDataCone = 2;
@@ -2688,7 +3396,7 @@ index 33ac3ba..8940072 100644
  constexpr uint32_t kDataCentre = 6;
  constexpr uint32_t kDataDirect = 7;
  constexpr uint32_t kDataRoom = 8;
-@@ -529,16 +561,18 @@ constexpr uint32_t kDataPitch = 9;
+@@ -529,16 +572,18 @@ constexpr uint32_t kDataPitch = 9;
  constexpr uint32_t kDataAzimuth = 10;
  constexpr uint32_t kDataElevation = 11;
  
@@ -2712,7 +3420,7 @@ index 33ac3ba..8940072 100644
      return at;
  }
  
-@@ -595,12 +629,35 @@ void SplitEars(Gains& g) {
+@@ -595,12 +640,35 @@ void SplitEars(Gains& g) {
      }
  }
  
@@ -2749,7 +3457,7 @@ index 33ac3ba..8940072 100644
      if (!dsp::Loaded()) RouteWithoutImage(v, g);
      // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
      for (auto& row : g.bin) {
-@@ -712,24 +769,80 @@ std::optional<Cursor> BufferFrame(Voice& v) {
+@@ -712,51 +780,181 @@ std::optional<Cursor> BufferFrame(Voice& v) {
      return at;
  }
  
@@ -2815,6 +3523,7 @@ index 33ac3ba..8940072 100644
          v.itd = itd;
      }
      v.has_gain = true;
++    if (!v.heard && v.pos > 0) v.gain = {};  // carries on in the middle of its sound: from silence
      std::vector<Lane> lanes = AudibleLanes(v.gain, target, frames);
 -    bool ears = at.on && v.channels == 1;
 +    bool ears = (at.on && v.channels == 1) || out_at.on;
@@ -2832,9 +3541,23 @@ index 33ac3ba..8940072 100644
 +    for (uint32_t ear = 0; ear < 2; ear++)
 +        for (uint32_t k = 0; k < kTaps; k++) tap_step[ear][k] = (hrtf.taps[ear][k] - v.taps[ear][k]) / float(kTapSteps);
      double rate = double(v.freq ? v.freq : v.rate) / audio::kRate;
-     v.block[v.last ^ 1] = -1;  // the title may have rewritten that block's memory since the last mix
+-    v.block[v.last ^ 1] = -1;  // the title may have rewritten that block's memory since the last mix
++    v.block[v.recent ^ 1] = -1;  // the title may have rewritten that block's memory since the last mix
      for (uint32_t i = 0; i < frames; i++) {
-@@ -741,12 +854,23 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+         std::optional<Cursor> cursor = v.stream ? StreamFrame(v) : BufferFrame(v);
+-        if (!cursor) break;
++        if (!cursor) {  // ended in this block
++            for (uint32_t b = 0; b < kBins && v.heard; b++) {
++                float left = v.last[b];
++                for (uint32_t k = i; k < frames && left != 0; k++, left *= kLeftDecay) bins[size_t(k) * kBins + b] += left;
++                v.last[b] = left;
++            }
++            LeaveOff(v);
++            break;
++        }
+         float t = float(v.pos - cursor->f);
+         float row[kRows] = {};
+         for (uint32_t c = 0; c < channels; c++) {
              if (!(read >> c & 1)) continue;
              float x = Sample(v, cursor->data, cursor->f, int(c));
              row[c] = x + (Sample(v, cursor->next_data, cursor->next_f, int(c)) - x) * t;
@@ -2858,8 +3581,15 @@ index 33ac3ba..8940072 100644
 +            }
          }
          float* frame = bins + size_t(i) * kBins;
++        std::fill(std::begin(v.last), std::end(v.last), 0.0f);
          for (Lane& lane : lanes) {
-@@ -757,6 +881,36 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
+             lane.gain += lane.step;
+-            frame[lane.bin] += row[lane.row] * lane.gain;
++            v.last[lane.bin] += row[lane.row] * lane.gain;
+         }
++        for (uint32_t b = 0; b < kBins; b++) frame[b] += v.last[b];
++        v.heard = true;
+         v.pos += rate;
      }
      v.gain = target;
      v.itd = itd;
@@ -2893,24 +3623,59 @@ index 33ac3ba..8940072 100644
 +    std::fill(std::begin(sum[after]), std::end(sum[after]), 0.0);
 +    std::fill(std::begin(peak[after]), std::end(peak[after]), 0.0f);
 +    n[after] = 0;
++}
++
++// Many loud sounds at once can add up past what the device can play, which it cuts off with a crackle: for those moments
++// the whole mix is turned down, and up again over a tenth of a second or so. Anything quieter is left as it is
++void Limit(float* out, uint32_t frames) {
++    constexpr float kMost = 0.98f, kRecover = 1.0f / (0.1f * audio::kRate), kFold = 0.7071f;
++    static float gain = 1;
++    for (uint32_t i = 0; i < frames; i++) {
++        float* f = out + size_t(i) * audio::kChannels;
++        float peak = 0;
++        if (audio::IsSurround()) {
++            for (uint32_t c = 0; c < audio::kChannels; c++) peak = std::max(peak, std::fabs(f[c]));
++        } else {  // as the output folds them
++            for (uint32_t side = 0; side < 2; side++)
++                peak = std::max(peak, std::fabs(f[kFrontLeft + side] + kFold * (f[kCentre] + f[kBackLeft + side])));
++        }
++        gain += (1 - gain) * kRecover;
++        if (peak * gain > kMost) gain = kMost / peak;
++        if (gain < 0.9999f)
++            for (uint32_t c = 0; c < audio::kChannels; c++) f[c] *= gain;
++    }
  }
  
  void Render(float* out, uint32_t frames) {
-@@ -764,10 +918,12 @@ void Render(float* out, uint32_t frames) {
+@@ -764,15 +962,26 @@ void Render(float* out, uint32_t frames) {
      bins.assign(size_t(frames) * kBins, 0.0f);
      std::lock_guard<std::recursive_mutex> lock(g_lock);
      for (auto& [obj, v] : g_voices) {
 -        if (v.paused || v.sync || v.stopped || (!v.stream && !v.playing)) continue;
-+        if (v.mixin || v.paused || v.sync || v.stopped || (!v.stream && !v.playing)) continue;
++        if (v.mixin || v.paused || v.sync || v.stopped || (!v.stream && !v.playing)) {
++            LeaveOff(v);
++            continue;
++        }
          MixVoice(v, bins.data(), frames);
      }
++    for (uint32_t b = 0; b < kBins; b++) {
++        if (g_left[b] == 0) continue;
++        for (uint32_t i = 0; i < frames; i++, g_left[b] *= kLeftDecay) bins[size_t(i) * kBins + b] += g_left[b];
++        if (std::fabs(g_left[b]) < 1e-6f) g_left[b] = 0;
++    }
 +    BinStats(bins.data(), frames, 0);
      if (dsp::Loaded()) dsp::Run(bins.data(), frames);
 +    BinStats(bins.data(), frames, 1);
      // the speaker bins in their order, the output folds them for the device
      static_assert(kFrontLeft == 0 && kBackRight + 1 == audio::kChannels);
      for (uint32_t i = 0; i < frames; i++) {
-@@ -816,10 +972,43 @@ void ReadFormat(Voice& v, uint32_t wfx) {
+         std::copy_n(&bins[size_t(i) * kBins], audio::kChannels, out + size_t(i) * audio::kChannels);
+     }
++    Limit(out, frames);
+ }
+ 
+ int64_t NowMs() {
+@@ -816,10 +1025,43 @@ void ReadFormat(Voice& v, uint32_t wfx) {
      if (v.tag != 1 && v.tag != 0x69) LOG_FIRST(8, "dsound: format tag %X not supported", v.tag);
  }
  
@@ -2956,7 +3721,7 @@ index 33ac3ba..8940072 100644
      uint32_t n = std::min<uint32_t>(R32(mixbins), 8), pairs = R32(mixbins + 4);
      for (uint32_t i = 0; i < n; i++) {
          v.bin[i] = R32(pairs + i * 8) & 31;
-@@ -908,6 +1097,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
+@@ -908,6 +1150,8 @@ uint32_t NewBuffer(uint32_t desc, uint32_t out) {
      v.obj = obj;
      uint32_t flags = R32(desc + 4), bytes = R32(desc + 8);  // DSBUFFERDESC: size, flags, bytes, format, mix bins
      ReadFormat(v, R32(desc + 12));
@@ -2965,7 +3730,39 @@ index 33ac3ba..8940072 100644
      SetBinsArg(v, R32(desc + 16));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1323,7 +1514,10 @@ BUFFER(SetFrequency, 2) {
+@@ -1228,6 +1472,7 @@ BUFFER(Release, 1) {
+     if (--v.refs > 0) return uint32_t(v.refs);
+     if (v.owned) mem::FreeContiguous(v.owned);
+     uint32_t obj = v.obj;
++    LeaveOff(v);
+     g_voices.erase(obj);
+     mem::FreeSystem(obj);
+     return 0;
+@@ -1235,6 +1480,7 @@ BUFFER(Release, 1) {
+ BUFFER(Unlock, 5) { return 0; }
+ BUFFER(SetBufferData, 3) {
+     if (a[1] == v.data && a[2] == v.bytes) return 0;
++    LeaveOff(v);
+     // the library frees its own memory, and makes it again for a size with no data
+     if (v.owned && v.owned != a[1]) {
+         mem::FreeContiguous(v.owned);
+@@ -1249,6 +1495,7 @@ BUFFER(SetBufferData, 3) {
+     return 0;
+ }
+ BUFFER(Play, 4) {
++    if (a[3] & 2) LeaveOff(v);
+     v.has_gain = false;  // a new sound does not ramp from the last one's levels
+     v.playing = true;
+     v.looping = a[3] & 1;
+@@ -1300,6 +1547,7 @@ BUFFER(GetCurrentPosition, 3) {
+     return 0;
+ }
+ BUFFER(SetCurrentPosition, 2) {
++    LeaveOff(v);
+     v.pos = FramesOf(v, a[1]);
+     return 0;
+ }
+@@ -1323,7 +1571,10 @@ BUFFER(SetFrequency, 2) {
      v.freq = a[1];
      return 0;
  }
@@ -2977,7 +3774,7 @@ index 33ac3ba..8940072 100644
  BUFFER(SetHeadroom, 2) {
      v.headroom = Db(-int32_t(a[1]));
      return 0;
-@@ -1374,7 +1568,11 @@ BUFFER(SetRolloffCurve, 4) {
+@@ -1374,7 +1625,11 @@ BUFFER(SetRolloffCurve, 4) {
      for (uint32_t i = 0; a[1] && i < std::min<uint32_t>(a[2], 64); i++) v.curve.push_back(F32(R32(a[1] + i * 4)));
      return 0;
  }
@@ -2990,7 +3787,7 @@ index 33ac3ba..8940072 100644
  BUFFER(AddRef, 1) { return uint32_t(++v.refs); }
  BUFFER(GetVoiceProperties, 2) {
      WriteVoiceProps(v, a[1]);
-@@ -1419,6 +1617,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
+@@ -1419,6 +1674,7 @@ static uint32_t NewStream(uint32_t desc, uint32_t out) {
      ReadFormat(v, R32(desc + 8));
      v.callback = R32(desc + 12);
      v.context = R32(desc + 16);
@@ -2998,7 +3795,15 @@ index 33ac3ba..8940072 100644
      SetBinsArg(v, R32(desc + 20));
      v.is3d = flags & 0x10;  // DSBCAPS_CTRL3D
      v.headroom = DefaultHeadroom(flags);
-@@ -1535,8 +1734,14 @@ STREAM(SetFrequency, 2) {
+@@ -1474,6 +1730,7 @@ STREAM(Release, 1) {
+     if (--v.refs > 0) return uint32_t(v.refs);
+     FlushStream(v);
+     uint32_t obj = v.obj;
++    LeaveOff(v);
+     g_voices.erase(obj);
+     mem::FreeSystem(obj);
+     return 0;
+@@ -1535,8 +1792,14 @@ STREAM(SetFrequency, 2) {
      v.freq = a[1];
      return 0;
  }

@@ -5,7 +5,8 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 
 The game is built from `port/`; its test scripts are in `port/tools`, and each says what it does at the top: `live.py`
 drives a running game step by step, `match.sh` starts a match for it, `tour.py` opens every map, `bench.py` and `lat.py`
-measure, and `drawdiff.py` compares the draws of neighbouring frames (`UC_BURST`). **The rest of this page, up to "Making
+measure, `soundab.py` and `clicks.py` compare two builds' sound, `scenes.py` and `cutscene.py` play story scenes with the mouse
+moving, `changes.py` changes maps quickly to find freezes, and `drawdiff.py` compares the draws of neighbouring frames (`UC_BURST`). **The rest of this page, up to "Making
 a release", is about the port up to v0.5** (`docs/OLD-PORT.md`) and the scripts in `tools/` that drive it.
 
 ## Measuring
@@ -243,13 +244,16 @@ a release", is about the port up to v0.5** (`docs/OLD-PORT.md`) and the scripts 
 ## Making a release
 CI cannot build the game, so release zips are made on a machine that has built it:
 1. Write `docs/release-notes/<version>.md`, commit, tag the commit (`git tag v1.2.0`) and push both.
-2. Build at the tag (`tools/build.cmd` or `bash port/build.sh`), so the exe reports that version.
-3. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
-   `.sha256`. It holds the exe, its code DLL, README, LICENSE, `NOTICES.txt`, the licences, and `recomplauncher.json`
+2. If draws or shaders changed since `port/shaders.list` was made, record it again (`port/tools/setups.py`: `copy`, `record` the maps,
+   `merge`, `fill`; `explore.py` adds menus, split screen, the story and other characters). A list of another layout is refused by
+   the exe, and shaders it lacks are compiled in play. `coverage.py` says how much of an older `shaders.cache` it covers.
+3. Build at the tag (`tools/build.cmd` or `bash port/build.sh`), so the exe reports that version.
+4. `powershell -File tools/release.ps1 v1.2.0` writes `build/release/UC2Recomp-v1.2.0-Windows-x64.zip` and its
+   `.sha256`. It holds the exe, its code DLL, `shaders.list`, README, LICENSE, `NOTICES.txt`, the licences, and `recomplauncher.json`
    (RecompLauncher's manifest, #45; the release refuses to go without it, and `check_release.py` checks it).
    `-Schema <file>` also validates it against a downloaded copy of the launcher's schema
    (https://recomplauncher.com/schema/recomplauncher.json; needs `python -m pip install jsonschema`). Before zipping, `tools/check_release.py` refuses any file holding a certificate key from your
    `assets/default.xbe`, any copy of a file from `assets/`, a program holding a stretch of the XBE, and any other binary; it needs `assets/` as setup
    left it.
-4. Unzip it outside the repo and run `python port/tools/first_run.py <folder> <.iso>`, then play a match from it.
-5. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.
+5. Unzip it outside the repo and run `python port/tools/first_run.py <folder> <.iso>`, then play a match from it.
+6. `-Upload` makes a draft GitHub release for the tag with both files and the notes. Look it over, then publish it.

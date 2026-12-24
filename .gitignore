@@ -23,6 +23,8 @@ generated/
 *.ita
 *.ttf
 *.bin
+# recorded from the game's draws, shipped in the release zip only
+*.list
 
 # Build and tool output
 build/

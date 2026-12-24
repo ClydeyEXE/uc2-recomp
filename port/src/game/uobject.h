@@ -13,6 +13,7 @@ namespace uc::ue {
 constexpr uint32_t kProcessEvent = 0x446A0;  // (object in ecx; function, parameters, result)
 
 const char* Name(uint32_t object);
+const char* NameText(uint32_t name);  // a name value's own
 uint32_t Class(uint32_t object);
 uint32_t Super(uint32_t type);
 bool IsA(uint32_t object, const char* type);

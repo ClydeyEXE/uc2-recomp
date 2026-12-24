@@ -14,7 +14,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCKED_DIRS = re.compile(r"^(assets|generated|src/recomp/gen|build)/", re.I)
 BLOCKED_TYPES = re.compile(
-    r"\.(iso|xiso|xbe|xpr|xwb|xmv|xsb|xvs|xap|u|ukx|uix|utx|usx|lin|spa|int|deu|fra|ita|ttf|bin"
+    r"\.(iso|xiso|xbe|xpr|xwb|xmv|xsb|xvs|xap|u|ukx|uix|utx|usx|lin|spa|int|deu|fra|ita|ttf|bin|list|cache"
     r"|bmp|png|jpe?g|gif|dds|tga|ppm|exe|dll|pdb|obj|lib)$", re.I)
 # Names the XBE tools write: their output is data dumped from the game, and logs can hold the keys.
 BLOCKED_NAMES = re.compile(r"(^|/)(default_analysis|functions\w*|kernel_imports|xbe)\.json$|\.log$", re.I)

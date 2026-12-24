@@ -48,6 +48,7 @@ void MouseAxes(X86Context& ctx, uint8_t*) {
     uc::PlayKeys(ctx, ctx.esi);
     uc::prompts::Tick();
     uc::ConsoleTick(ctx);
+    uc::ViewProbe(ctx);
     g_seconds = std::bit_cast<float>(ctx.ebx);
     if (uint32_t player = uc::ue::LocalPlayer(); player && g_seconds > 0) LockOn(player, g_seconds);
 }
@@ -59,6 +60,10 @@ static void PlayerInput(uc::ue::ScriptCall& call) {
     if (!player || uc::ue::Get<uint32_t>(player, "PlayerInput") != call.object || !(g_seconds > 0) ||
         !uc::keys::TakeMouse(dx, dy))
         return;
+    // Scenes, finishing moves and leaps take the look stick away for as long as they turn the view themselves. The game's
+    // script has just emptied its axes for that; what the mouse moved meanwhile is dropped the same way.
+    constexpr uint32_t kLook = 2;
+    if (uc::ue::Get<uint32_t>(player, "MasterHijackKey") & kLook) return;
     // zoomed in, a count turns less by as much as the picture is larger
     float fov = uc::ue::Get<float>(player, "FOVAngle"), normal = uc::ue::Get<float>(player, "DefaultFOV");
     float zoom = fov > 1 && normal > 1 && fov < normal ? fov / normal : 1;

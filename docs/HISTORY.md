@@ -177,3 +177,18 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     sounds use as a parametric equalizer to cut a band at 84-145 Hz. Its gain is stored less one in 1/8192, so -8192 takes the
     band out. The width of the band is our guess. Music and a 3-bot match are within about 2 dB of the old port's
     captures.
+31. **The picture stuttered in a first match.** Each shader was compiled at its first draw: 93 in the first two maps,
+    with a worst frame of 323 ms. The first start now compiles them all, 2000 in 4 s (15 s on four processor threads), and the same
+    run compiles none and has a worst frame of 39 ms. Six sessions of kinds the list was not made from compiled 1.
+32. **The mouse turned the view while the game held it.** Story scenes, finishing moves and leaps take the look stick away
+    (`MasterHijackKey`), and mouse look was added after that check. With the lock set for 10 s, the view turned over
+    100 degrees; now it stays, and nothing is left over when the lock ends. The tutorial's opening film was never affected.
+33. **Clicks, crackle and dropouts.** Three causes. A sound stopped in mid-wave left a step in the output: it now fades from its last level
+    (9 clicks in four runs of quick map changes, now 0). Loud moments went over full scale, up to 307 samples in a run:
+    a limiter now acts there only, on at most 2% of the sound. And the output thread had normal priority, so with two processor threads the
+    output ran dry 1-3 times in 30 s: now never.
+34. **A map change could freeze for good.** Seen once in some 50 changes. XACT guards its lists by raising the interrupt
+    level, which shuts out everything else on the console's one processor; here its timer ran at the same time on another
+    thread, and one of its lists ended up pointing at itself. The level is now a lock (`kernel::SetIrql`). The freeze did not come back on
+    demand in either build: this rests on the damaged list being the timer's own, and on the lock having held a second
+    thread off in a tour of all maps, once, at a map change ("dispatch level: two threads at once" in the log).

@@ -39,8 +39,8 @@ uint32_t Field(uint32_t type, const char* name) {
 }
 }  // namespace
 
-const char* Name(uint32_t object) {
-    uint32_t index = R32(object + kName);
+const char* Name(uint32_t object) { return NameText(R32(object + kName)); }
+const char* NameText(uint32_t index) {
     if (index >= R32(kNames + 4)) return "";
     uint32_t entry = R32(R32(kNames) + index * 4);
     return entry ? At<const char>(entry + 0xC) : "";

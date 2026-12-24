@@ -2,7 +2,8 @@
 
 Refuses the folder if any file in it contains a certificate key from assets/default.xbe (in hex or raw; the keys are
 never printed), is a byte-for-byte copy of a file under assets/ (the disc), or is a game, image or binary file type
-other than the game exe and its code DLL. Those two may hold no stretch of default.xbe either. Without assets/default.xbe the key check cannot run, so that is refused too.
+other than the game exe, its code DLL and shaders.list. The two programs may hold no stretch of default.xbe, and the list no
+run of bytes from it or the vertex shader file. Without assets/default.xbe the key check cannot run, so that is refused too.
 It also refuses an exe or DLL that imports a Visual C++ runtime DLL (vcruntime, msvcp, the UCRT's api-ms-win-crt
 forwarders...): a player's PC may not have the redistributable, so the build links the runtime in (/MT, #35).
 
@@ -24,6 +25,7 @@ from check_files import BLOCKED_TYPES, REPO, cert_keys  # noqa: E402
 
 EXE = "ucc2_recomp.exe"
 PROGRAMS = (EXE, "ucc2_recomp.dll")
+SHADER_LIST = "shaders.list"
 MANIFEST = "recomplauncher.json"
 MANIFEST_SCHEMA = "https://recomplauncher.com/schema/recomplauncher.json"
 MANIFEST_REPO = "ClydeyEXE/uc2-recomp"
@@ -101,6 +103,12 @@ def xbe_stretch(data, xbe):
     """Whether data holds any of the 4 KiB blocks of the player's default.xbe that are more than filler."""
     return any(len(set(block)) > 64 and block in data
                for block in (xbe[at:at + 4096] for at in range(0, len(xbe), 4096 * 8)))
+
+
+def shared_run(data, original, run=64):
+    """Whether data holds a run of the original's bytes, at any place that is a multiple of 4 in it, more than filler."""
+    have = {original[at:at + run] for at in range(0, len(original) - run + 1, 4)}
+    return any(data[at:at + run] in have and len(set(data[at:at + run])) > 16 for at in range(len(data) - run + 1))
 
 
 def check_manifest(folder):
@@ -217,7 +225,7 @@ def check(folder, keys, assets):
         for n in names:
             path = os.path.join(root, n)
             rel = os.path.relpath(path, folder).replace(os.sep, "/")
-            if rel not in PROGRAMS and (BLOCKED_TYPES.search(rel) or rel.lower().endswith(".pdb")):
+            if rel not in PROGRAMS + (SHADER_LIST,) and (BLOCKED_TYPES.search(rel) or rel.lower().endswith(".pdb")):
                 bad.append((rel, "is a game, image or binary file type"))
                 continue
             data = open(path, "rb").read()
@@ -228,6 +236,12 @@ def check(folder, keys, assets):
                     continue
                 if xbe_stretch(data, xbe):
                     bad.append((rel, "contains a stretch of your default.xbe"))
+                    continue
+            if rel == SHADER_LIST:
+                # its vertex programs are named by hash and come from the player's own files
+                sources = [xbe_path, os.path.join(assets, "XboxVertexShaders", "VertexShaders.xvs")]
+                if any(shared_run(data, open(p, "rb").read()) for p in sources if os.path.isfile(p)):
+                    bad.append((rel, "contains a run of bytes from your game's files"))
                     continue
             if any(k in data for k in keys):
                 bad.append((rel, "contains a certificate key from your default.xbe"))

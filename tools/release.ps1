@@ -49,6 +49,7 @@ if (Test-Path $versionHeader) {
 $files = [ordered]@{
     "$built\ucc2_recomp.exe"          = "ucc2_recomp.exe"
     "$built\ucc2_recomp.dll"          = "ucc2_recomp.dll"
+    "port\shaders.list"               = "shaders.list"    # recorded with port/tools/setups.py, never in git
     "README.md"                        = "README.md"
     "LICENSE"                          = "LICENSE"
     "port\THIRD_PARTY.txt"             = "licenses\XboxXBE-Recomp.txt"

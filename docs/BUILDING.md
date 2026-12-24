@@ -39,6 +39,11 @@ The build translates `default.xbe` to C++ in `port/generated`, compiles that int
   `assets` folder beside the exe or above it, then a file picker. Its `default.xbe` must match the one the exe was
   built from (`tools/xbe_digests.cmake`). `--check-game` only checks: exit code 0 if it is good, 2 with no game, 3 for
   the wrong one, with RecompLauncher's setup lines on stdout.
+- **Shaders** (`port/sdk/runtime/app/prepare_shaders.cpp`): with `shaders.list` beside the exe and the Direct3D 11
+  renderer, all the game's shaders are compiled into `shaders.cache` before the window opens. The list has the settings
+  shaders are made from; the vertex programs come from the player's own files, found by hash. It is recorded from the
+  running game, so it ships in the release zip only and git refuses it. A build without it compiles each shader at its
+  first draw, which stutters until `shaders.cache` has filled.
 - **Version**: `git describe` at build time, with `-modified` if tracked files had changes, or for a source zip,
   `tools/version.txt`, which git fills in as it makes the zip. It is near the top of the log.
 
