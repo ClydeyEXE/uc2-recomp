@@ -197,7 +197,7 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     the game's 7212 waves are that short, but they are played often: in scripted fights 394 of 832 sounds started were such, and
     none without the fix (`port/src/game/short_sounds.cpp`). `UC_SOUNDS` with `port/tools/sounds.py` lists what played.
 36. **Setting a match up with a mouse was guesswork.** A click did what A does: it chose and went on at once, from the first
-    weapon list to the second and from there to the match, while on the rules it went nowhere. A click now only chooses, both
-    weapon lists stay open, and a button of the port's own goes on (`port/src/game/match_setup.cpp`), in Instant Action and
+    weapon list to the second and from there to the match, while on the rules it went nowhere. A click now only chooses, what
+    the pointer passes over is lit and shown until it leaves, both weapon lists stay open, and a button of the port's own goes on (`port/src/game/match_setup.cpp`), in Instant Action and
     the story. It shows with mouse and keyboard only. With the menus' animations off, going back to the characters left none
     chosen and accept did nothing, on a controller too, since v0.6.0: the choice now comes back.
