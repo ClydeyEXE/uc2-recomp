@@ -10,6 +10,7 @@
 
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/match_setup.h"
 #include "game/movies.h"
 #include "game/recomp_menu.h"
 #include "game/script.h"
@@ -214,8 +215,12 @@ bool HasX(uint32_t label) {  // a row that shows the X button: \x02X
 }
 
 void Click(X86Context& ctx, uint32_t page, const Hit& hit, float x, float y) {
+    const bool setup = uc::setup::Is(page);
     switch (hit.kind) {
-        case Hit::Footer: return uc::keys::Press(int(Get<uint8_t>(hit.what, "ButtonCode")) - 4);
+        case Hit::Footer:
+            if (setup && Get<uint8_t>(hit.what, "ButtonCode") == 4) return uc::setup::Next(ctx, page);
+            if (setup && Get<uint8_t>(hit.what, "ButtonCode") == 5) uc::setup::Back(page);
+            return uc::keys::Press(int(Get<uint8_t>(hit.what, "ButtonCode")) - 4);
         case Hit::Option: {
             Focus(ctx, hit.what);
             if (int(Invoke(ctx, hit.what, "ItemCount")) < 2) return uc::keys::Press(kA);  // a key to choose
@@ -234,8 +239,13 @@ void Click(X86Context& ctx, uint32_t page, const Hit& hit, float x, float y) {
                 g_goal = hit.what, g_goal_from = 0, g_goal_ms = GetTickCount64();
                 return ToGoal(ctx, page);
             }
-            Focus(ctx, hit.what);
             int i = Entry(ctx, hit.what, x, y);
+            if (i >= 0 && !hit.option && setup) {
+                // the mutators are ticked by accept, and it goes nowhere
+                if (!uc::setup::PicksOnClick(page, hit.what) && IsA(page, "UC2Arena_Main")) Focus(ctx, hit.what);
+                else return uc::setup::Pick(ctx, page, hit.what, i);
+            }
+            Focus(ctx, hit.what);
             if (i < 0) return;
             if (i != Get<int>(hit.what, "Index")) Invoke(ctx, hit.what, "SetIndex", {{"NewIndex", i}});
             if (hit.option) {  // accept there would leave the list: its rows are only changed
@@ -259,11 +269,13 @@ void Click(X86Context& ctx, uint32_t page, const Hit& hit, float x, float y) {
             g_scrolling = hit.what;
             return Scroll(ctx, hit.what, y);
         case Hit::Plain:
+            if (uc::setup::PicksOnClick(page, hit.what)) return uc::setup::Pick(ctx, page, hit.what, -1);
             Focus(ctx, hit.what);
             return uc::keys::Press(kA);
         default: break;
     }
     // nothing there: the title screen starts, and a page with nothing to point at goes on
+    if (setup) return;
     if (IsA(page, "StartMenu")) return uc::keys::Press(kStart);
     if (!Offers(page, 4) && !Offers(page, 5)) uc::keys::Press(kA);
 }
@@ -292,6 +304,7 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
         keys::TakeClicks();
         return;
     }
+    setup::Tick(ctx, page);
     keys::PointerInMenu();
     clicks = keys::TakeClicks();
     bool moved = keys::PointerMoved();
@@ -316,6 +329,13 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
         g_scrolling = 0;
     }
     if ((!moved && clicks <= 0) || GetBool(page, "bBlockingAnimation")) return;
+    const bool on_next = setup::OnButton(page, x, y);
+    setup::Light(page, on_next);
+    if (on_next) {
+        Light(page, 0);
+        if (clicks > 0) setup::Next(ctx, page);
+        return;
+    }
     Hit hit;
     Find(page, 0, x, y, 0, hit);
     if (clicks > 0 && std::getenv("UC_LOG"))
@@ -323,6 +343,7 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
              hit.what ? uc::ue::Name(uc::ue::Class(hit.what)) : "nothing", int(hit.kind));
     if (clicks > 0) return Click(ctx, page, hit, x, y);
     Light(page, hit.kind == Hit::Footer ? hit.what : 0);
+    if (setup::PicksOnClick(page, hit.what)) return;
     switch (hit.kind) {
         case Hit::Option:
         case Hit::Slider:

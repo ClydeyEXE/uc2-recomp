@@ -45,6 +45,7 @@ uint32_t Invoke(X86Context& ctx, uint32_t object, const char* function, std::ini
 
 // a new object of the class of like, starting as a copy of it; errors: an output device, a script frame is one
 uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t errors);
+uint32_t Make(X86Context& ctx, uint32_t type, uint32_t errors);  // a new object of the class, as the class has it
 // the delegates of object that call from call to instead
 void Repoint(uint32_t object, uint32_t from, uint32_t to);
 

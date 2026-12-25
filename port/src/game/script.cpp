@@ -138,16 +138,21 @@ void Repoint(uint32_t object, uint32_t from, uint32_t to) {
 }
 
 // StaticConstructObject(class in ecx, errors in eax; outer, name, flags, template, ..), then the class's constructor
-uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t errors) {
+static uint32_t Construct(X86Context& ctx, uint32_t type, uint32_t like, uint32_t errors) {
     constexpr uint32_t kConstruct = 0x5BC30, kClassConstructor = 0xB0, kTransientPackage = 0x42F96C;
-    if (!like) return 0;
-    uint32_t type = Class(like), eax = ctx.eax, ecx = ctx.ecx, edi = ctx.edi, esi = ctx.esi;
+    uint32_t eax = ctx.eax, ecx = ctx.ecx, edi = ctx.edi, esi = ctx.esi;
     ctx.ecx = ctx.edi = type;
     ctx.eax = ctx.esi = errors;
     uint32_t object = CallGuest(ctx, kConstruct, {R32(kTransientPackage), 0, 0, like, 0, 0});
     ctx.eax = eax, ctx.ecx = ecx, ctx.edi = edi, ctx.esi = esi;
     if (!object) return 0;
     CallGuest(ctx, R32(type + kClassConstructor), {object});
+    return object;
+}
+uint32_t Make(X86Context& ctx, uint32_t type, uint32_t errors) { return type ? Construct(ctx, type, 0, errors) : 0; }
+uint32_t Clone(X86Context& ctx, uint32_t like, uint32_t errors) {
+    uint32_t object = like ? Construct(ctx, Class(like), like, errors) : 0;
+    if (!object) return 0;
     // the engine has made every delegate call the copy itself
     Delegates(object, [&](uint32_t offset) {
         uint32_t target = R32(like + offset);
