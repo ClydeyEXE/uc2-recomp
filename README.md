@@ -69,11 +69,11 @@ take the mouse, and the button symbols in the game change to your keys:
 | Scoreboard | Hold Tab |
 | Pause | Esc |
 
-To set a match up with the mouse, click what you want in any order, then **Next** or **Start Match** at the bottom right. A
-double click chooses and goes on.
-
 All of them can be changed in **Recomp Settings > Controls**. **F11** or **Alt+Enter** switches between a window and the
 whole screen.
+
+To set a match up with the mouse, click what you want in any order, then **Next** or **Start Match** at the bottom right. A
+double click chooses and goes on.
 
 ### Recomp Settings
 | Page | Settings |
