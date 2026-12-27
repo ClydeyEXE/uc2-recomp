@@ -36,10 +36,6 @@ struct Button {
 };
 // the title's thread only
 std::map<uint32_t, Button> g_buttons;  // by page
-struct Shown {
-    uint32_t page = 0, control = 0, chosen_control = 0;  // the two differ among portraits only
-    int entry = -1, chosen = -1;
-} g_shown;  // under the pointer, and what it stands in for
 bool g_choosing = false;               // a weapon is being chosen: its page stays
 
 bool IsStory(uint32_t page) { return IsA(page, "UC2SP_Main"); }
@@ -178,29 +174,6 @@ bool PicksOnClick(uint32_t page, uint32_t control) {
     return control == Get<uint32_t>(main, "li_Games") || control == Get<uint32_t>(main, "li_Maps");
 }
 
-void Hover(X86Context& ctx, uint32_t page, uint32_t control, int entry) {
-    Shown& s = g_shown;
-    const bool portrait = control && entry < 0 && IsA(control, "GUIButton");
-    if (s.control && (!uc::ue::Alive(s.control) || !uc::ue::Alive(s.chosen_control) || s.page != page ||
-                      Focused(page) != s.control || (s.chosen >= 0 && Get<int>(s.control, "Index") != s.entry)))
-        s = {};  // the keys went on from there: that is the choice now
-    if (s.control && control != s.control && !(portrait && s.chosen < 0)) {
-        if (s.chosen < 0) Invoke(ctx, s.chosen_control, "SetFocus");
-        else Invoke(ctx, s.control, "SetIndex", {{"NewIndex", s.chosen}});
-        s = {};
-    }
-    if (!control || (!portrait && entry < 0)) return;  // between two entries
-    uint32_t focused = Focused(page);
-    if (!s.control) {
-        // a list that isn't the open one is a closed box, and stays closed
-        if (portrait ? !focused || !IsA(focused, "GUIButton") : focused != control) return;
-        s = {page, focused, focused, portrait ? -1 : Get<int>(control, "Index"), portrait ? -1 : Get<int>(control, "Index")};
-    }
-    if (portrait && control != s.control) Invoke(ctx, control, "SetFocus");
-    if (!portrait && entry != s.entry) Invoke(ctx, control, "SetIndex", {{"NewIndex", entry}});
-    s.control = control, s.entry = portrait ? -1 : entry;
-}
-
 void Back(uint32_t page) {
     if (KindOf(page) == Kind::Weapons) Unsettle(Armory(page));  // or it only goes to the list before
 }
@@ -239,7 +212,6 @@ void Pick(X86Context& ctx, uint32_t page, uint32_t control, int entry) {
     bool again = control == last && entry == last_entry && now - last_ms < GetDoubleClickTime();
     last = control, last_entry = entry, last_ms = again ? 0 : now;
 
-    g_shown = {};  // it is the choice now
     if (Get<uint8_t>(control, "MenuState") != kFocused) Invoke(ctx, control, "SetFocus");
     if (entry >= 0 && entry != Get<int>(control, "Index")) Invoke(ctx, control, "SetIndex", {{"NewIndex", entry}});
     uint32_t panel = KindOf(page) == Kind::Weapons ? Armory(page) : 0;

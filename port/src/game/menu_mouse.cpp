@@ -333,7 +333,6 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
     setup::Light(page, on_next);
     if (on_next) {
         Light(page, 0);
-        setup::Hover(ctx, page, 0, -1);
         if (clicks > 0) setup::Next(ctx, page);
         return;
     }
@@ -342,11 +341,9 @@ void uc::MenuMouse(X86Context& ctx, uint32_t viewport) {
     if (clicks > 0 && std::getenv("UC_LOG"))
         LOGI("uc: click at %.0f %.0f on %s: %s, kind %d", x, y, uc::ue::Name(uc::ue::Class(page)),
              hit.what ? uc::ue::Name(uc::ue::Class(hit.what)) : "nothing", int(hit.kind));
-    const bool shows = setup::PicksOnClick(page, hit.what);
-    if (!shows || clicks <= 0) setup::Hover(ctx, page, shows ? hit.what : 0, shows && hit.kind == Hit::List ? Entry(ctx, hit.what, x, y) : -1);
     if (clicks > 0) return Click(ctx, page, hit, x, y);
     Light(page, hit.kind == Hit::Footer ? hit.what : 0);
-    if (shows) return;
+    if (setup::PicksOnClick(page, hit.what)) return;
     switch (hit.kind) {
         case Hit::Option:
         case Hit::Slider:
