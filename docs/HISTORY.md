@@ -189,9 +189,10 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     output ran dry 1-3 times in 30 s: now never.
 34. **A map change could freeze for good.** Seen once in some 50 changes. XACT guards its lists by raising the interrupt
     level, which shuts out everything else on the console's one processor; here its timer ran at the same time on another
-    thread, and one of its lists ended up pointing at itself. The level is now a lock (`kernel::SetIrql`). The freeze did not come back on
-    demand in either build: this rests on the damaged list being the timer's own, and on the lock having held a second
-    thread off in a tour of all maps, once, at a map change ("dispatch level: two threads at once" in the log).
+    thread, and one of its lists ended up pointing at itself. The level is now a lock (`kernel::SetIrql`). It also closed a
+    v0.6.0 game after 6491 s (#49): the timer takes an event off its queue, the game stops that sound and frees the event, and the timer
+    goes on with it. With the lock off and that moment held for 20 ms, 7-bot matches crashed there in 14 to 38 s with the
+    player's call chain, or at the queue's own removal in 55 s; with the lock on, the same runs had no two threads there, no event changed in use and no crash. The freeze itself never came back on demand.
 35. **Short sounds were silent: locking on, letting go, the countdown and more.** The bug of entry 20, which the new port did not
     carry the fix for, so v0.6.0 has it: a sound of one packet was dropped because reads finish before they return. 102 of
     the game's 7212 waves are that short, but they are played often: in scripted fights 394 of 832 sounds started were such, and
