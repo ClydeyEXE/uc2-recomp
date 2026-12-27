@@ -8,6 +8,7 @@
 #include <map>
 #include <string>
 
+#include "common/language.h"
 #include "common/mouse_keyboard.h"
 #include "game/match_setup.h"
 #include "game/script.h"
@@ -28,6 +29,7 @@ constexpr float kStoryTop = 379, kStoryHeight = 18;  // above the story's wider 
 constexpr float kWide = 150;  // for Start Match
 constexpr uint32_t kLit = 0xFFFF9614;  // ARGB, the colour of the player's name, as the footer's under the pointer
 constexpr float kMoreInfo = 346;  // where the characters' More Info goes, which has part of that place
+constexpr float kMoreInfoLong = 328;  // its French and Italian names are the longest
 
 struct Button {
     uint32_t widget;
@@ -70,7 +72,7 @@ Button* Of(uint32_t page) {
 
 uint32_t Focused(uint32_t page) { return Get<uint32_t>(Get<uint32_t>(page, "Controller"), "FocusedControl"); }
 
-void SetText(X86Context& ctx, uint32_t object, const char* property, const char* text) {
+void SetText(X86Context& ctx, uint32_t object, const char* property, const std::string& text) {
     Invoke(ctx, object, "SetPropertyText", {{"PropName", property}, {"PropValue", text}});
 }
 
@@ -129,7 +131,7 @@ void Tick(X86Context& ctx, uint32_t page) {
     Kind kind = KindOf(page);
     uint32_t main = kind == Kind::Match ? Get<uint32_t>(page, "pnl_Main") : 0, focused = Focused(page);
     bool show = kind != Kind::None && keys::KeyboardActive();
-    const char* caption = "NEXT";
+    const char* caption = "NEXT|page";
     if (kind == Kind::Weapons) caption = IsStory(page) || Invoke(ctx, page, "InMenuLevel") ? "START MATCH" : "DONE";
     if (main && focused) {
         if (focused == Get<uint32_t>(main, "li_Mutators")) caption = "DONE";
@@ -138,7 +140,7 @@ void Tick(X86Context& ctx, uint32_t page) {
             if (IsA(c, "Arena_PanelMaplist")) show = false;
     }
     if (show && b->caption != caption) {
-        SetText(ctx, b->widget, "Caption", caption);
+        SetText(ctx, b->widget, "Caption", language::Guest(language::Text(caption)));
         Invoke(ctx, b->widget, "SetBounds",
                {{"ulX", kRight - Width(page)}, {"ulY", Top(page)}, {"Width", Width(page)}, {"Height", Height(page)}});
         b->caption = caption;
@@ -148,8 +150,9 @@ void Tick(X86Context& ctx, uint32_t page) {
     if (kind == Kind::Character && !IsStory(page)) {
         uint32_t info = Get<uint32_t>(page, "btn_Info");
         static float own = 0;
+        const bool longer = language::Now() == language::kFrench || language::Now() == language::kItalian;
         if (info && !own) own = Get<float>(info, "WinLeft");
-        if (info) Set(info, "WinLeft", show ? kMoreInfo : own);
+        if (info) Set(info, "WinLeft", !show ? own : longer ? kMoreInfoLong : kMoreInfo);
     }
 }
 

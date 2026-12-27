@@ -14,6 +14,7 @@
 #include <vector>
 #pragma comment(lib, "gdiplus")
 
+#include "common/language.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/prompts.h"
@@ -119,9 +120,13 @@ const wchar_t* Short(const std::string& name) {
         {"Backtick", L"`"}, {"Minus", L"-"}, {"Equals", L"="}, {"LBracket", L"["}, {"RBracket", L"]"},
         {"Backslash", L"\\"}, {"Semicolon", L";"}, {"Quote", L"'"}, {"Comma", L","}, {"Period", L"."}, {"Slash", L"/"}};
     static thread_local std::wstring text;
-    if (auto it = list.find(name); it != list.end()) return it->second;
+    std::string cap;
+    if (auto it = list.find(name); it != list.end())
+        for (const wchar_t* c = it->second; *c; c++) cap += char(*c);
+    else
+        for (char c : name.rfind("Numpad", 0) ? name : "NUM" + name.substr(6)) cap += char(std::toupper(c));
     text.clear();
-    for (char c : name.rfind("Numpad", 0) ? name : "NUM" + name.substr(6)) text += wchar_t(std::toupper(c));
+    for (char c : language::Guest(language::Text(cap + "|cap"))) text += wchar_t(uint8_t(c));  // the letters used are Latin-1's
     return text.c_str();
 }
 

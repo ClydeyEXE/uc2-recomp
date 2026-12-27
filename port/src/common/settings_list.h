@@ -3,7 +3,8 @@
 #include <string>
 #include <vector>
 
-// the Recomp Settings page, as data: what each row is called, the values it steps through and how it is read and set
+// the Recomp Settings page, as data: what each row is called, the values it steps through and how it is read and set.
+// Names, hints and values are in English here; the page shows them in the language in use (common/language.h)
 namespace uc::settings {
 
 enum class Page { Hub, Display, Graphics, Controls, Game, MoveKeys, CombatKeys, WeaponKeys, OtherKeys, Count };

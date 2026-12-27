@@ -12,6 +12,7 @@ namespace uc {
 
 struct Options {
     std::string monitor;       // device name, \\.\DISPLAY2; empty the primary
+    uint32_t language = 0;     // language::Setting, read at the start
     uint32_t aspect = 0;       // Aspect
     uint32_t fov = 0;          // horizontal degrees on a 4:3 picture, 0 the game's own
     uint32_t msaa = 0;         // samples a pixel, 0 off

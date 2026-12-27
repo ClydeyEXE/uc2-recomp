@@ -5,7 +5,7 @@ Open work is tracked in GitHub Issues, in the order of the pinned Roadmap issue.
 
 The game is built from `port/`; its test scripts are in `port/tools`, and each says what it does at the top: `live.py`
 drives a running game step by step, `match.sh` starts a match for it, `tour.py` opens every map, `bench.py` and `lat.py`
-measure, `soundab.py` and `clicks.py` compare two builds' sound, `sounds.py` names every sound a run started (`UC_SOUNDS`), `mouse_menu.py` clicks through the menus and photographs each step, `scenes.py` and `cutscene.py` play story scenes with the mouse
+measure, `soundab.py` and `clicks.py` compare two builds' sound, `sounds.py` names every sound a run started (`UC_SOUNDS`), `mouse_menu.py` clicks through the menus and photographs each step, `languages.py` photographs the port's pages and match setup in several languages (`UC_LANGID=407` stands in for a German Windows; the port's own text is in `port/src/common/language.cpp`), `scenes.py` and `cutscene.py` play story scenes with the mouse
 moving, `changes.py` changes maps quickly to find freezes, and `drawdiff.py` compares the draws of neighbouring frames (`UC_BURST`). **The rest of this page, up to "Making
 a release", is about the port up to v0.5** (`docs/OLD-PORT.md`) and the scripts in `tools/` that drive it.
 

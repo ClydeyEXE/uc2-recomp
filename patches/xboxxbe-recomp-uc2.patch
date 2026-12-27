@@ -1,5 +1,5 @@
 diff --git a/runtime/app/app.h b/runtime/app/app.h
-index 5295a3a..4e4a483 100644
+index 5295a3a..d7b97e5 100644
 --- a/runtime/app/app.h
 +++ b/runtime/app/app.h
 @@ -30,6 +30,7 @@ struct Settings {
@@ -55,7 +55,7 @@ index 5295a3a..4e4a483 100644
  // what the game repo defines once
  struct Option {  // a setting in the settings file, flag or value
      const char* key;
-@@ -115,10 +134,37 @@ struct GameInfo {
+@@ -115,10 +134,38 @@ struct GameInfo {
      std::vector<std::pair<const char*, const char*>> releases;
      float (*frame_aspect)();  // any thread: a wider shape the title draws for, null for the console's
      bool (*frame_colour)(float m[9]);  // render thread: a 3x3 matrix on the shown frame's linear colour, false for none
@@ -78,6 +78,7 @@ index 5295a3a..4e4a483 100644
 +    // to end with 0
 +    int (*find_game)(GameFiles& game) = nullptr;
 +    void (*early)() = nullptr;  // after the log opens, before the settings load
++    uint32_t (*language)() = nullptr;  // the console's language, an XC_LANGUAGE id, null for English
 +    std::vector<const char*> vertex_programs = {};  // the game's files with vertex programs besides the xbe, for PrepareShaders
  };
  extern const GameInfo kGame;
@@ -2528,7 +2529,7 @@ index 4974985..10820a4 100644
  }
  
 diff --git a/runtime/kernel/xboxkrnl.cpp b/runtime/kernel/xboxkrnl.cpp
-index 3b24d51..aa8246a 100644
+index 3b24d51..4ab00c2 100644
 --- a/runtime/kernel/xboxkrnl.cpp
 +++ b/runtime/kernel/xboxkrnl.cpp
 @@ -56,8 +56,6 @@ void PutAnsi(uint32_t str, const char* text) {
@@ -2613,6 +2614,33 @@ index 3b24d51..aa8246a 100644
          W32(ctx.fs_base, R32(frame));
      }
      ctx.esp = esp;
+@@ -1236,11 +1236,16 @@ KERNEL_EXPORT(29, ExSaveNonVolatileSetting, 4) {
+ // widescreen (a 4:3 output plays the console's 4:3), 480p
+ static uint32_t VideoFlags() { return (app::Widescreen() ? 0x00010000 : 0) | 0x00080000; }
+ 
++static uint32_t Language() {
++    constexpr uint32_t kEnglish = 1;
++    return app::kGame.language ? app::kGame.language() : kEnglish;
++}
++
+ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
+     uint32_t index = a[0], type_out = a[1], value = a[2], len = a[3], result_len = a[4];
+     uint32_t v = 0;
+     switch (index) {
+-        case 7: v = 1; break;                      // XC_LANGUAGE english
++        case 7: v = Language(); break;             // XC_LANGUAGE
+         case 8: v = VideoFlags(); break;          // XC_VIDEO_FLAGS
+         case 9: v = 0; break;                      // XC_AUDIO_FLAGS stereo
+         case 0x103: v = 0x00400100; break;         // XC_FACTORY_AV_REGION NTSC-M
+@@ -1253,7 +1258,7 @@ KERNEL_EXPORT(24, ExQueryNonVolatileSetting, 5) {
+         // the whole EEPROM image: user settings live at 0xC0 onwards
+         if (type_out) W32(type_out, 3);  // REG_BINARY
+         if (value && len >= 0x100) {
+-            W32(value + 0xE8, 1);                     // language
++            W32(value + 0xE8, Language());            // language
+             W32(value + 0xEC, VideoFlags());          // video flags
+             W32(value + 0xF0, 0);                     // audio flags, stereo
+             W32(value + 0x58, 0x00400100);            // factory video standard
 diff --git a/runtime/xdk/d3d8.cpp b/runtime/xdk/d3d8.cpp
 index 470aa49..aa1ded1 100644
 --- a/runtime/xdk/d3d8.cpp

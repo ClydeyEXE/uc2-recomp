@@ -202,3 +202,6 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
     weapon lists stay open, and a button of the port's own goes on (`port/src/game/match_setup.cpp`), in Instant Action and
     the story. It shows with mouse and keyboard only. With the menus' animations off, going back to the characters left none
     chosen and accept did nothing, on a controller too, since v0.6.0: the choice now comes back.
+37. **The game was always in English.** The kernel told it the console was set to English, though the disc has five languages (#51).
+    It now reports the Language setting (`port/src/common/language.cpp`), read once at the start as the game does. The
+    French and Italian "More Info" on the character page is longer than the English and moves further left of the Next button.

@@ -29,7 +29,8 @@ def read(p):
     for l in open(p):
         w=l.split(); 
         if len(w)<20: continue
-        d=dict(zip(w[4::2],w[5::2])); s=k.get(int(d["sum"],16),[]); s=sorted(s,key=lambda x:abs(x[2]-int(d["bytes"])))
+        d=dict(zip(w[4::2],w[5::2])); s=k.get(int(d["sum"],16),[]); est=int(d["frames"])/48000*int(d["rate"])*int(d["ch"])*36/64  # of ADPCM played to its end: a stream's bytes are its packets'
+        s=sorted(s,key=lambda x:min(abs(x[2]-int(d["bytes"])),abs(x[2]-est)))
         out.append((float(w[0]),float(w[1]),w[2],w[3],"%s:%d"%s[0][:2] if s else "?",d))
     return sorted(out,key=lambda x:x[0])
 if __name__=="__main__":

@@ -507,6 +507,53 @@
       }
     },
     {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "The game's text and speech. Auto follows Windows, or is English if the disc lacks its language.",
+      "choices": [
+        {
+          "label": "Auto",
+          "set": {
+            "language": "0"
+          }
+        },
+        {
+          "label": "English",
+          "set": {
+            "language": "1"
+          }
+        },
+        {
+          "label": "German",
+          "set": {
+            "language": "2"
+          }
+        },
+        {
+          "label": "French",
+          "set": {
+            "language": "3"
+          }
+        },
+        {
+          "label": "Italian",
+          "set": {
+            "language": "4"
+          }
+        },
+        {
+          "label": "Spanish",
+          "set": {
+            "language": "5"
+          }
+        }
+      ],
+      "defaults": {
+        "language": "0"
+      }
+    },
+    {
       "id": "skip_intros",
       "label": "Skip Intros",
       "group": "Game",

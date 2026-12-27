@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "common/language.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "gpu/reflex.h"
@@ -239,7 +240,14 @@ std::vector<Row> KeyRows(std::initializer_list<const char*> ids) {
                                                 list.replace(at, 19, "WHEEL");
                                         for (size_t at; (at = list.find(',')) != list.npos;) list.replace(at, 1, "/");
                                         if (size_t at = list.find("WHEEL DOWN"); at != list.npos) list.replace(at, 10, "WHEEL DN");
-                                        return Values{list.empty() ? "NONE" : list};
+                                        if (list.empty()) list = "NONE";
+                                        std::string named;
+                                        for (size_t at = 0; at <= list.size();) {
+                                            size_t end = std::min(list.find('/', at), list.size());
+                                            named += (at ? "/" : "") + language::Text(list.substr(at, end - at));
+                                            at = end + 1;
+                                        }
+                                        return Values{named};
                                     },
                                 .get = [] { return 0; },
                                 .set = [](int) {},
@@ -267,7 +275,8 @@ std::vector<Row> Rows(Page page) {
     std::lock_guard lock(app::UiLock());
     switch (page) {
         case Page::Hub: {
-            static const std::string version = "HOW THE GAME STARTS. VERSION " + Upper(app::kGame.version);
+            static const std::string version =
+                language::Text("HOW THE GAME STARTS. VERSION") + " " + Upper(app::kGame.version);
             return {{.name = "DISPLAY", .hint = "MONITOR, RESOLUTION AND FRAME RATE", .opens = Page::Display},
                     {.name = "GRAPHICS", .hint = "PICTURE QUALITY AND FIELD OF VIEW", .opens = Page::Graphics},
                     {.name = "CONTROLS", .hint = "MOUSE, KEYS AND VIBRATION", .opens = Page::Controls},
@@ -279,7 +288,16 @@ std::vector<Row> Rows(Page page) {
         case Page::Game:
             return {Switch("SKIP INTROS", "START AT THE TITLE SCREEN", &Opt().skip_intros, false),
                     Numbers("MENU ANIMATIONS", "HOW FAST THE MENUS SLIDE AND FADE", &Opt().menu_animations,
-                            {{0, "NORMAL"}, {1, "FAST"}, {2, "OFF"}}, 0)};
+                            {{0, "NORMAL"}, {1, "FAST"}, {2, "OFF"}}, 0),
+                    // each by its own name, for a player who can't read the one in use
+                    Numbers("LANGUAGE", "TEXT AND SPEECH, FROM THE NEXT START OF THE GAME", &Opt().language,
+                            {{language::kAuto, "AUTO"},
+                             {language::kEnglish, "ENGLISH"},
+                             {language::kGerman, "DEUTSCH"},
+                             {language::kFrench, "FRANÇAIS"},
+                             {language::kItalian, "ITALIANO"},
+                             {language::kSpanish, "ESPAÑOL"}},
+                            0)};
         case Page::MoveKeys:
             return KeyRows({"move_forward", "move_back", "strafe_left", "strafe_right", "jump", "camera"});
         case Page::CombatKeys: return KeyRows({"fire", "alt_fire", "melee", "combo", "lock_on", "taunt"});

@@ -8,6 +8,7 @@
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
+#include "common/language.h"
 #include "common/launch.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
@@ -141,7 +142,8 @@ const app::GameInfo app::kGame = {
     .splash = L"splash",
     .missing = L"Put the game in the assets folder.",
     .images = {{"default.xbe", "ucc2_recomp"}},
-    .options = {{"aspect_ratio", nullptr, &uc::Opt().aspect},
+    .options = {{"language", nullptr, &uc::Opt().language},
+                {"aspect_ratio", nullptr, &uc::Opt().aspect},
                 {"field_of_view", nullptr, &uc::Opt().fov},
                 {"anti_aliasing", nullptr, &uc::Opt().msaa},
                 {"brightness", nullptr, &uc::Opt().brightness},
@@ -179,5 +181,6 @@ const app::GameInfo app::kGame = {
         uc::ImportSettings();
         uc::ImportSaves();
     },
+    .language = uc::language::Console,
     .vertex_programs = {"XboxVertexShaders/VertexShaders.xvs"},
 };

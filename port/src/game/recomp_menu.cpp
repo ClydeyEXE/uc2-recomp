@@ -9,6 +9,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "common/language.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "common/settings_list.h"
@@ -25,6 +26,7 @@ using uc::ue::ScriptCall;
 
 constexpr const char *kHost = "UCMenu.UC2Settings_Gameplay", *kHostClass = "UC2Settings_Gameplay";
 constexpr float kWider = 1.25f, kKeyCaption = 0.48f;  // two keys need more of the row than its name
+constexpr float kLongWider = 1.4f;  // the other languages' names are longer than English
 constexpr uint32_t kButtonA = 4;  // XC_A
 
 struct Line {
@@ -71,6 +73,9 @@ void SetText(X86Context& ctx, uint32_t object, const char* property, const std::
     Invoke(ctx, object, "SetPropertyText", {{"PropName", property}, {"PropValue", text}});
 }
 
+// the port's text in the language in use, as the game's fonts have it
+std::string Said(const std::string& english) { return uc::language::Guest(uc::language::Text(english)); }
+
 void OpenPage(X86Context& ctx, uint32_t from, Page page) {
     g_next = page;
     Invoke(ctx, from, "OpenMenu", {{"MenuClass", kHost}});
@@ -92,15 +97,15 @@ void InitPageTitle(ScriptCall& call) {
     Open* o = Claim(call.object);
     call.Original();
     if (!o) return;
-    Invoke(call.ctx, call.object, "SetTitle", {{"NewTitle", "RECOMP SETTINGS"}});
-    if (uint32_t label = Get<uint32_t>(call.object, "lbl_Section")) SetText(call.ctx, label, "Caption", Title(o->page));
+    Invoke(call.ctx, call.object, "SetTitle", {{"NewTitle", Said("RECOMP SETTINGS")}});
+    if (uint32_t label = Get<uint32_t>(call.object, "lbl_Section")) SetText(call.ctx, label, "Caption", Said(Title(o->page)));
 }
 
 uint32_t Button(ScriptCall& call, uint32_t like, uint32_t page, const char* caption, const char* hint) {
     uint32_t b = uc::ue::Clone(call.ctx, like, call.frame);
     if (!b) return 0;
-    SetText(call.ctx, b, "Caption", caption);
-    Invoke(call.ctx, b, "SetHint", {{"NewHint", hint}});
+    SetText(call.ctx, b, "Caption", Said(caption));
+    Invoke(call.ctx, b, "SetHint", {{"NewHint", Said(hint)}});
     uc::ue::Set(b, "__OnClick__Delegate", page);  // the function's name stays the page's ButtonClick
     return b;
 }
@@ -114,7 +119,7 @@ uint32_t PlainButton(uint32_t page) {
 
 void Fill(X86Context& ctx, Line& line) {
     Invoke(ctx, line.widget, "Clear");
-    for (const std::string& v : line.row.values()) Invoke(ctx, line.widget, "AddItem", {{"NewItem", v}});
+    for (const std::string& v : line.row.values()) Invoke(ctx, line.widget, "AddItem", {{"NewItem", Said(v)}});
 }
 void Show(X86Context& ctx, Line& line) {
     Invoke(ctx, line.widget, "SetIndex", {{"NewIndex", line.row.get()}, {"bQuiet", true}});
@@ -131,7 +136,8 @@ void InitOptions(ScriptCall& call) {
         if (row.values) {
             line.widget = uc::ue::Clone(call.ctx, option, call.frame);
             if (!line.widget) continue;
-            uc::ue::Set(line.widget, "WinWidth", Get<float>(option, "WinWidth") * kWider);  // room for longer values
+            float wider = uc::language::Now() == uc::language::kEnglish || row.key >= 0 ? kWider : kLongWider;
+            uc::ue::Set(line.widget, "WinWidth", Get<float>(option, "WinWidth") * wider);  // room for longer values
             if (row.key >= 0) uc::ue::Set(line.widget, "CaptionWidth", kKeyCaption);
             uc::ue::Set<uint8_t>(line.widget, "ItemAlignment", 0);  // the values start in one column
             uc::ue::SetBool(line.widget, "bAlignArrows", false);
@@ -140,8 +146,8 @@ void InitOptions(ScriptCall& call) {
                 if (image) uc::ue::Repoint(image, option, line.widget);
                 uc::ue::Set(line.widget, arrow, image);
             }
-            Invoke(call.ctx, line.widget, "SetCaption", {{"NewCaption", row.name}});
-            Invoke(call.ctx, line.widget, "SetHint", {{"NewHint", row.hint}});
+            Invoke(call.ctx, line.widget, "SetCaption", {{"NewCaption", Said(row.name)}});
+            Invoke(call.ctx, line.widget, "SetHint", {{"NewHint", Said(row.hint)}});
             line.first = row.get();
         } else {
             if (button) line.widget = Button(call, button, call.object, row.name, row.hint);
@@ -205,7 +211,7 @@ void InternalOnChange(ScriptCall& call) {
     auto line = std::find_if(o->lines.begin(), o->lines.end(), [&](const Line& l) { return l.widget == row; });
     if (line == o->lines.end() || (line->row.values && line->row.key < 0)) return;
     uint32_t footer = Get<uint32_t>(call.object, "ftr_ControlPanel"), buttons = Get<uint32_t>(footer, "pnl_Button");
-    Invoke(call.ctx, buttons, "SetButtonCaption", {{"xCode", kButtonA}, {"NewCaption", "SELECT"}});
+    Invoke(call.ctx, buttons, "SetButtonCaption", {{"xCode", kButtonA}, {"NewCaption", Said("SELECT")}});
 }
 
 void ValueChange(ScriptCall& call) {
@@ -244,7 +250,7 @@ void ListenFor(X86Context& ctx, uint32_t page, Open& o, int line) {
     g_released = false;
     g_binding_until = GetTickCount64() + 8000;
     Invoke(ctx, o.lines[size_t(line)].widget, "Clear");
-    Invoke(ctx, o.lines[size_t(line)].widget, "AddItem", {{"NewItem", "PRESS A KEY"}});
+    Invoke(ctx, o.lines[size_t(line)].widget, "AddItem", {{"NewItem", Said("PRESS A KEY")}});
     Invoke(ctx, o.lines[size_t(line)].widget, "SetIndex", {{"NewIndex", 0}, {"bQuiet", true}});
 }
 
