@@ -5,7 +5,7 @@
 <h1 align="center">Unreal Championship 2: The Liandri Conflict on PC</h1>
 
 <p align="center">
-  The original Xbox game, rebuilt as a native Windows program. No emulator.
+  The original Xbox game, rebuilt to run natively on Windows without an emulator.
 </p>
 
 <p align="center">
@@ -23,44 +23,44 @@
 
 > [!IMPORTANT]
 > This is an unofficial fan project, not affiliated with or endorsed by Epic Games, Midway or Microsoft. It contains no
-> game data: **you need your own copy of the game**. Please don't ask for game files.
+> game data, so **you need your own copy of the game**. Please don't ask for game files.
 
 ## Features
-- **High frame rates**, with a limit you can set, and NVIDIA Reflex on cards that have it
+- **High frame rates**, with an adjustable limit and NVIDIA Reflex on cards that have it
 - **Widescreen and ultrawide** up to 21:9, with an adjustable field of view
-- **Mouse and keyboard** in play and in the menus, with keys you can change
-- **Controllers** work as on the console, with vibration
-- **A sharper picture**: higher resolutions, anti-aliasing and texture filtering
-- **Settings in the game's own menus**, color blind modes included
-- **The whole game**: story, matches against bots, and split screen. Xbox Live doesn't work.
+- **Mouse and keyboard** support, menus included, with keys you can change
+- **Controller** support with vibration
+- **Higher resolutions**, anti-aliasing and texture filtering
+- **Color blind modes** and other settings in the game's own menus
+- **Story, bot matches and split screen** (Xbox Live doesn't work)
 
 ## Play
-**You need** Windows 10 or 11 (64-bit), a graphics card with Direct3D 11, and a disc image (`.iso`) of the USA/Europe
-release.
+You need Windows 10 or 11 (64-bit), a Direct3D 11 graphics card, and a disc image (`.iso`) of the USA/Europe release.
 
 ### RecompLauncher (recommended)
-Get it from [its page in RecompLauncher](https://recomplauncher.com/game/uc2-recomp), choose your `.iso` when it asks,
+Install it from [its RecompLauncher page](https://recomplauncher.com/game/uc2-recomp), choose your `.iso` when asked,
 and press **Play**. The launcher also keeps the game up to date.
 
 ### Manual
 1. Download the Windows zip from the
    [latest release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest) and unzip it to a folder of its own.
-2. Run **`ucc2_recomp.exe`** and choose your `.iso` when it asks.
+2. Run **`ucc2_recomp.exe`** and choose your `.iso` when asked.
 
-Either way, the first start takes up to a minute to prepare the graphics. On an **N** or **KN** edition of Windows, also
-install Microsoft's **Media Feature Pack**, which the movies need.
+Either way, the first start can take up to a minute while the game prepares its graphics. On an **N** or **KN**
+edition of Windows, install Microsoft's **Media Feature Pack** or the movies won't play.
 
-## More
-Controls, settings, saves and common problems are in the
-[playing guide](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md). You can also
-[build it from source](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/BUILDING.md). Bug reports and playtesting
-help; code contributions [aren't taken](https://github.com/ClydeyEXE/uc2-recomp/blob/main/CONTRIBUTING.md).
+## Help and contributing
+The [playing guide](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md) covers controls, settings, saves
+and common problems. Bug reports and playtesting are welcome, but code contributions
+[aren't taken](https://github.com/ClydeyEXE/uc2-recomp/blob/main/CONTRIBUTING.md). You can also
+[build it from source](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/BUILDING.md).
 
 ## Credits
-The game's own code runs, translated to C++. Built on [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, with parts adapted from their
-BLACK-XBERecomp. Versions up to v0.5 used [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) by sp00nz. Unreal
-Championship 2 was made by Epic Games and published by Midway.
+The port runs the game's own code, translated to C++. It is built on
+[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, with parts adapted from their BLACK-XBERecomp.
+Versions up to v0.5 used [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) by sp00nz. Unreal Championship 2 was made
+by Epic Games and published by Midway.
 
-MIT licensed, with a few exceptions: see
+The code is MIT licensed, with a few exceptions listed in
 [credits and licenses](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/CREDITS.md). Unreal Championship 2 and
 Unreal are trademarks of Epic Games; Xbox is a trademark of Microsoft.
