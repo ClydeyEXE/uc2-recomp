@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/ClydeyEXE/uc2-recomp/releases/latest"><img src="https://img.shields.io/github/v/release/ClydeyEXE/uc2-recomp?label=latest%20release&color=2bb8b3" alt="Latest release"></a>
+  <a href="https://github.com/ClydeyEXE/uc2-recomp#play"><img src="https://img.shields.io/badge/platform-Windows-2bb8b3" alt="Platform: Windows"></a>
   <a href="https://github.com/ClydeyEXE/uc2-recomp/releases"><img src="https://img.shields.io/github/downloads/ClydeyEXE/uc2-recomp/total?label=downloads&color=2bb8b3" alt="Downloads"></a>
 </p>
 
