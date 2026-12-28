@@ -18,8 +18,11 @@
   <b><a href="https://github.com/ClydeyEXE/uc2-recomp/releases/latest">Download</a></b> ·
   <b><a href="https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md">Playing guide</a></b> ·
   <b><a href="https://github.com/ClydeyEXE/uc2-recomp/issues/17">Roadmap</a></b> ·
-  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml">Report a bug</a></b> ·
-  <b><a href="https://recomplauncher.com/game/uc2-recomp">RecompLauncher</a></b>
+  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml">Report a bug</a></b>
+</p>
+
+<p align="center">
+  <a href="https://recomplauncher.com/game/uc2-recomp"><img src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" alt="Get it on RecompLauncher" height="56"></a>
 </p>
 
 > [!IMPORTANT]
