@@ -1,7 +1,25 @@
-# Unreal Championship 2: The Liandri Conflict on PC
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ClydeyEXE/uc2-recomp/main/docs/icon.png" width="160" alt="UC2 Recomp">
+</p>
 
-The original Xbox game, rebuilt as a native Windows program. The game's own code runs, translated to C++, with no
-emulator.
+<h1 align="center">Unreal Championship 2: The Liandri Conflict on PC</h1>
+
+<p align="center">
+  The original Xbox game, rebuilt as a native Windows program. No emulator.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ClydeyEXE/uc2-recomp/releases/latest"><img src="https://img.shields.io/github/v/release/ClydeyEXE/uc2-recomp?label=latest%20release&color=2bb8b3" alt="Latest release"></a>
+  <a href="https://github.com/ClydeyEXE/uc2-recomp/releases"><img src="https://img.shields.io/github/downloads/ClydeyEXE/uc2-recomp/total?label=downloads&color=2bb8b3" alt="Downloads"></a>
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/releases/latest">Download</a></b> ·
+  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md">Playing guide</a></b> ·
+  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/issues/17">Roadmap</a></b> ·
+  <b><a href="https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml">Report a bug</a></b> ·
+  <b><a href="https://recomplauncher.com/game/uc2-recomp">RecompLauncher</a></b>
+</p>
 
 > [!IMPORTANT]
 > This is an unofficial fan project, not affiliated with or endorsed by Epic Games, Midway or Microsoft. It contains no
@@ -44,16 +62,14 @@ Plug in a controller, or use the mouse and keyboard. The main keys:
 Change them, and everything else, in **Options > Recomp Settings**.
 [All keys and settings](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md)
 
-## Help
-- [Playing guide](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md): controls, settings, saves,
-  updating and common problems
-- [Report a bug](https://github.com/ClydeyEXE/uc2-recomp/issues/new?template=bug_report.yml)
-- [Build it from source](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/BUILDING.md)
-- [Contributing](https://github.com/ClydeyEXE/uc2-recomp/blob/main/CONTRIBUTING.md): bug reports and playtesting help;
-  code contributions aren't taken
+## More
+Saves, updating and common problems are in the
+[playing guide](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md). You can also
+[build it from source](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/BUILDING.md). Bug reports and playtesting
+help; code contributions [aren't taken](https://github.com/ClydeyEXE/uc2-recomp/blob/main/CONTRIBUTING.md).
 
 ## Credits
-Built on [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, with parts adapted from their
+The game's own code runs, translated to C++. Built on [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, with parts adapted from their
 BLACK-XBERecomp. Versions up to v0.5 used [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) by sp00nz. Unreal
 Championship 2 was made by Epic Games and published by Midway.
 

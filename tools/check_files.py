@@ -3,7 +3,8 @@
 --staged checks what is about to be committed (the pre-commit hook in .githooks/), --tracked every tracked file (CI).
 Blocked: anything under assets/, generated/, src/recomp/gen/ or build/; game, image and binary file types; XBE tool
 output and logs; files over 5 MB; and, when assets/default.xbe is present, any file containing that XBE's
-certificate keys, in hex or raw. The keys themselves are never printed.
+certificate keys, in hex or raw. One image is let through by name, the project's own icon. The keys themselves are never
+printed.
 """
 import os
 import re
@@ -16,6 +17,7 @@ BLOCKED_DIRS = re.compile(r"^(assets|generated|src/recomp/gen|build)/", re.I)
 BLOCKED_TYPES = re.compile(
     r"\.(iso|xiso|xbe|xpr|xwb|xmv|xsb|xvs|xap|u|ukx|uix|utx|usx|lin|spa|int|deu|fra|ita|ttf|bin|list|cache"
     r"|bmp|png|jpe?g|gif|dds|tga|ppm|exe|dll|pdb|obj|lib)$", re.I)
+ALLOWED = {"docs/icon.png"}  # our own drawing, nothing of the game's; the size and key checks still apply
 # Names the XBE tools write: their output is data dumped from the game, and logs can hold the keys.
 BLOCKED_NAMES = re.compile(r"(^|/)(default_analysis|functions\w*|kernel_imports|xbe)\.json$|\.log$", re.I)
 MAX_BYTES = 5 * 1024 * 1024
@@ -71,7 +73,7 @@ def main(argv):
         if BLOCKED_DIRS.search(name):
             bad.append((name, "is in a folder of game data or generated code"))
             continue
-        if BLOCKED_TYPES.search(name):
+        if BLOCKED_TYPES.search(name) and name not in ALLOWED:
             bad.append((name, "is a game, image or binary file type"))
             continue
         if BLOCKED_NAMES.search(name):
