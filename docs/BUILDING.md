@@ -1,7 +1,22 @@
 # Building
 
-`Setup.cmd` does all of this for you. This page is for working on the project, or for when a step needs doing
-differently. The port up to v0.5, in `src/`, is on [its own page](OLD-PORT.md).
+To only play the game, download a [release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest) instead: nothing
+needs building.
+
+## With Setup.cmd
+Download **Source code (zip)** from the [latest release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest), unzip
+it somewhere with about 6 GB free (plus about 9 GB if the build tools need installing), and double-click **`Setup.cmd`**,
+then choose your `.iso` when it asks.
+
+- If Git, LLVM or the Visual Studio Build Tools are missing, it asks once, then installs them.
+- It then unpacks, checks, recompiles and builds the game.
+- The first run takes **15-45 minutes**. Leave the window open until it says **Done**.
+- If it stops with an error, fix what it says and run `Setup.cmd` again. It carries on where it stopped.
+
+Then double-click **`Play.cmd`**, or use the desktop shortcut that setup offers to make.
+
+The rest of this page is for working on the project, or for when a step needs doing differently. The port up to v0.5, in
+`src/`, is on [its own page](OLD-PORT.md).
 
 ## By hand
 `tools/setup.ps1` runs these steps. Its options: `-Iso <file or folder>`, `-Yes` (ask nothing), `-NoShortcut` and

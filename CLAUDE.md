@@ -1,7 +1,7 @@
 # Unreal Championship 2 recompilation
 
 Open work is in GitHub Issues: start with the pinned Roadmap issue (`gh issue list`, `gh issue view <n>`) for order and
-evidence. `README.md` is for players. `docs/BUILDING.md` covers the build by hand and run-time settings,
+evidence. `README.md` is a one-page front for players (RecompLauncher shows it too); the detail is in `docs/PLAYING.md`. `docs/BUILDING.md` covers the build by hand and run-time settings,
 `docs/DEVELOPING.md` the debugging tools, and `docs/HISTORY.md` past bugs and their fixes.
 
 Issues are public: put symptoms, addresses and measurements in them, never disassembly or game-derived dumps. When work
