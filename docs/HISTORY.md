@@ -205,3 +205,7 @@ Read this when a symptom looks familiar, or before changing the code a fix touch
 37. **The game was always in English.** The kernel told it the console was set to English, though the disc has five languages (#51).
     It now reports the Language setting (`port/src/common/language.cpp`), read once at the start as the game does. The
     French and Italian "More Info" on the character page is longer than the English and moves further left of the Next button.
+38. **Signing in to Xbox Live opened an empty page.** From Networked Combat and from the pause menu (#25); before v0.6.0 it closed
+    the game. The service is gone, and the page that would sign in had nothing to show. Both now say that the game could not
+    connect, in its own message box and its own words in the five languages, and go back to where you were
+    (`NoSignIn` in `port/src/game/recomp_menu.cpp`). The box also closes with B, which the game's one-button boxes ignore.

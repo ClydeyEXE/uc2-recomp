@@ -59,6 +59,21 @@ void NoAccount(uint32_t page) {
     }
 }
 
+// Signing in to Xbox Live, from the Network page and the one of a match: the service has closed, and the page that would
+// sign in stays empty. The game's own message for a console with no connection instead, in its box with one button; the
+// rest of that message is a question about the console's dashboard.
+void NoSignIn(ScriptCall& call) {
+    static const std::string message = [&] {
+        uint32_t text = Invoke(call.ctx, call.object, "Localize",
+                               {{"SectionName", "UIX"}, {"KeyName", "LiveErrorNoConnection"}, {"PackageName", "Engine"}});
+        std::string all = text ? uc::ue::At<char>(text) : "";
+        return all.substr(0, all.find('.') + 1);
+    }();
+    uc::ue::SetBool(call.object, "bNeedsReopenAnimation", true);  // the page slid away when this was chosen
+    uint32_t box = Invoke(call.ctx, call.object, "ShowMessage", {{"Msg", message}});
+    if (box) uc::ue::SetBool(box, "bAllowCancel", true);  // B closes it as well as A
+}
+
 Open* Ours(uint32_t page) {
     auto it = g_pages.find(page);
     // the game may have let the page go, and another may have its memory
@@ -312,6 +327,8 @@ const bool g_hooked = [] {
         call.Original();
         NoAccount(call.object);
     });
+    Hook("UC2NetworkMain", "UIXLogon", NoSignIn);
+    Hook("InGame_MainMenu", "UIXLogon", NoSignIn);
     Hook("UC2PageBase", "AClicked", AClicked);
     Hook("UC2PageBase", "InternalOnXControllerEvent", Controller);
     return true;
