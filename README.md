@@ -38,32 +38,20 @@
 **You need** Windows 10 or 11 (64-bit), a graphics card with Direct3D 11, and a disc image (`.iso`) of the USA/Europe
 release.
 
+### RecompLauncher (recommended)
+Get it from [its page in RecompLauncher](https://recomplauncher.com/game/uc2-recomp), choose your `.iso` when it asks,
+and press **Play**. The launcher also keeps the game up to date.
+
+### Manual
 1. Download the Windows zip from the
    [latest release](https://github.com/ClydeyEXE/uc2-recomp/releases/latest) and unzip it to a folder of its own.
 2. Run **`ucc2_recomp.exe`** and choose your `.iso` when it asks.
-3. Play. The first start takes up to a minute to prepare the graphics.
 
-Or get it in [RecompLauncher](https://recomplauncher.com/game/uc2-recomp), which installs and updates it for you.
-
-On an **N** or **KN** edition of Windows, also install Microsoft's **Media Feature Pack**, which the movies need.
-
-## Controls
-Plug in a controller, or use the mouse and keyboard. The main keys:
-
-| Action | Key |
-|---|---|
-| Move, jump | W A S D, Space |
-| Dodge | A move key twice |
-| Fire, alt fire or shield | Left button, right button |
-| Weapons | 1, 2, 3 or the wheel |
-| Melee, lock on | Q, Shift |
-| Power menu | F |
-
-Change them, and everything else, in **Options > Recomp Settings**.
-[All keys and settings](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md)
+Either way, the first start takes up to a minute to prepare the graphics. On an **N** or **KN** edition of Windows, also
+install Microsoft's **Media Feature Pack**, which the movies need.
 
 ## More
-Saves, updating and common problems are in the
+Controls, settings, saves and common problems are in the
 [playing guide](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/PLAYING.md). You can also
 [build it from source](https://github.com/ClydeyEXE/uc2-recomp/blob/main/docs/BUILDING.md). Bug reports and playtesting
 help; code contributions [aren't taken](https://github.com/ClydeyEXE/uc2-recomp/blob/main/CONTRIBUTING.md).
